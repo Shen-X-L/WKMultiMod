@@ -8,19 +8,20 @@ using WKMPMod.Data;
 using WKMPMod.NetWork;
 
 namespace WKMPMod.Components;
+
+#region [类型信息类]
+public enum EntityType {
+	GenericEntity,  // 仅 GameEntity
+	AIEntity,       // 继承 AIGameEntity
+	BasicDenizen,   // 包含 DEN_BasicDenizen 完整 AI 运动
+	BasicNavigator, // 包含 DEN_BasicNavigator 完整 AI 运动
+	Teeth,          // 包含 DEN_Teeth
+}
+
+#endregion
+
 public class NetworkedGameEntity : MonoBehaviour {
-	#region [类型信息类]
-	public enum EntityType {
-		GenericEntity,  // 仅 GameEntity
-		AIEntity,       // 继承 AIGameEntity
-		BasicDenizen,   // 包含 DEN_BasicDenizen 完整 AI 运动
-		BasicNavigator,	// 包含 DEN_BasicNavigator 完整 AI 运动
-		Teeth,          // 包含 DEN_Teeth
-	}
-
-	#endregion
-
-	#region [网络标签与身份判断]
+	#region[网络标签与身份判断]
 
 	public ulong networkId;
 	// 默认为无主状态 (0 或特定的无效 ID)

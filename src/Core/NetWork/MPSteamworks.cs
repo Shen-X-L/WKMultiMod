@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Unity.Entities.UniversalDelegates;
 using UnityEngine;
 using UnityEngine.InputSystem.Utilities;
+using WKMPMod.Components;
 using WKMPMod.Core;
 using WKMPMod.Data;
 using WKMPMod.Team;
@@ -85,9 +86,10 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	#region[	玩家信息]
 
 	// 本机Id
-	public static ulong UserSteamId { get => SteamClient.SteamId; }
+	public static IDType UserSteamId { get; private set; }
+
 	// 主机Id													
-	public ulong HostSteamId { get; private set; }
+	public IDType HostSteamId { get; private set; }
 
 	// 检查是否是大厅所有者
 	public static bool IsHost => Instance._currentLobby.Id.IsValid && Instance._currentLobby.Owner.Id == UserSteamId;	
@@ -189,7 +191,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	}
 
 	void Start() {
-
 		// 订阅大厅事件 大部分只做转发
 		// 本机加入大厅
 		SteamMatchmaking.OnLobbyEntered += HandleLobbyEntered;
@@ -213,7 +214,10 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		// 初始化中继网络(必须调用)
 		SteamNetworkingUtils.InitRelayNetworkAccess();
 
-		NetworkObjectId.UserId = UserSteamId;
+		// 初始化SteamId
+		UserSteamId = SteamClient.SteamId;
+		NetworkObjectId.UserId = SteamClient.SteamId;
+
 		// 以后来点富状态控制
 		DebugTest();
 	}
@@ -221,25 +225,18 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	void Update() {
 		// Steamwork每帧调用,事件激活来源
 		Steamworks.SteamClient.RunCallbacks();
-
 		// 读取数据
 		_socketManager?.Receive(32);
-
 		// 读取数据
-		foreach (var kvp in _outgoingConnections) {
+		foreach (var kvp in _outgoingConnections) 
 			kvp.Value.Receive(32);
-		}
-
 		// 处理消息队列
 		ProcessMessageQueue();
-
 		// 刷新检查
 		if (_autoRefreshTimer.TryTick()) _ = RefreshLobbyListAsync();
-
 		// 在大厅 && 扫描启动协程为空 && 到达间隔
-		if (IsInLobby && _scanCoroutines == null) {
+		if (IsInLobby && _scanCoroutines == null) 
 			_scanCoroutines = StartCoroutine(ScanLoop());
-		}
 	}
 
 	protected override void OnDestroy() {

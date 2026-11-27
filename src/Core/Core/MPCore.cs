@@ -1,4 +1,5 @@
-﻿using Newtonsoft.Json;
+﻿global using IDType = ulong;
+using Newtonsoft.Json;
 using Steamworks;
 using Steamworks.Data;
 using System;
@@ -25,6 +26,7 @@ using static WKMPMod.Data.MPWriterPool;
 using static WKMPMod.UI.UI_Manager;
 using static WKMPMod.Util.Localization;
 using GameModeData = WKMPMod.Core.MPGameModeManager.GameModeData;
+
 
 namespace WKMPMod.Core;
 

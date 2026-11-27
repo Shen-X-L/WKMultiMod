@@ -30,52 +30,6 @@ public enum ProjectileSyncAction : byte {
 	MotionSnapshot,     // 矛|回旋镖|追踪投射物 位置状态: 每帧更新的位置数据
 }
 
-#region[数据类]
-
-public struct ProjectileData : INetworkSerializable {
-	public int uniqueId;
-	public string prefabName;
-
-	public Vector3 position;
-	public Quaternion rotation;
-	public Vector3 velocity;
-
-	public float gravity;
-	public float airResistance;
-	public float velocityMultiplier;
-	public float lifetime;
-
-	public void Serialize(DataWriter writer) {
-		writer.Put(uniqueId);
-		writer.Put(prefabName);
-
-		writer.Put(position);
-		writer.Put(rotation);
-		writer.Put(velocity);
-
-		writer.Put(gravity);
-		writer.Put(airResistance);
-		writer.Put(velocityMultiplier);
-		writer.Put(lifetime);
-	}
-
-	public void Deserialize(DataReader reader) {
-		uniqueId = reader.GetInt();
-		prefabName = reader.GetString();
-
-		position = reader.GetVector3();
-		rotation = reader.GetQuaternion();
-		velocity = reader.GetVector3();
-
-		gravity = reader.GetFloat();
-		airResistance = reader.GetFloat();
-		velocityMultiplier = reader.GetFloat();
-		lifetime = reader.GetFloat();
-	}
-}
-
-#endregion
-
 public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule {
 
 	#region[ISyncModule接口实现]
@@ -474,30 +428,11 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	#region[网络数据发送]
 
 	/// <summary>
-	/// 获取投射物初始化数据
-	/// </summary>
-	private ProjectileData CaptureProjectileData(Projectile projectile) {
-		return new ProjectileData {
-			uniqueId = projectile.gameObject.GetInstanceID(),
-			prefabName = projectile.gameObject.name.Replace("(Clone)", string.Empty).Trim(),
-
-			position = projectile.transform.position,
-			rotation = projectile.transform.rotation,
-			velocity = velocityField(projectile),
-
-			gravity = projectile.gravity,
-			airResistance = projectile.airResistance,
-			velocityMultiplier = velocityMultiplierField(projectile),
-			lifetime = projectile.lifetime
-		};
-	}
-
-	/// <summary>
 	/// 广播投射物初始化
 	/// 接收函数: <see cref="HandleInitialize"/>
 	/// </summary>
 	private void BroadcastInitialize(Projectile projectile) {
-		var data = CaptureProjectileData(projectile);
+		var data = ProjectileData.CaptureProjectileData(projectile);
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
 		writer.Put((byte)ProjectileSyncAction.Initialize);
 		writer.Put(data);
@@ -798,7 +733,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 接收函数: <see cref="HandleGrappleCreate"/>
 	/// </summary>
 	private void BroadcastGrappleCreate(Projectile_Grapple grapple, byte handIndex) {
-		var data = CaptureProjectileData(grapple);
+		var data = ProjectileData.CaptureProjectileData(grapple);
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
 		writer.Put((byte)ProjectileSyncAction.GrappleCreate);

@@ -1,7 +1,5 @@
 DEN_Teeth隐藏disableAI
 
-神秘的模型偏移?上升电梯让CL_Prop类型跟随电梯运动,哪个组件做的?
-
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation
 ENV_BearTrap
@@ -39,6 +37,8 @@ Noita和星际拓荒是怎么实现的盗版
 大厅可以用大厅码加入
 
 lobbyrestart指令
+
+Item携带模块数据进行序列化发送
 
 剪刀跟随物
 

@@ -1,12 +1,27 @@
 using UnityEngine;
+using WKMPMod.NetWork;
 using WKMPMod.World;
 
 namespace WKMPMod.Components;
 
-public class NetworkedItem : MonoBehaviour {
-	public ulong networkId;
+public class NetworkedItem : MonoBehaviour,INetworkedObject {
+
+	#region[网络状态属性]
+
+	public NetworkObjectId NetworkId { get; private set; }
+	public IDType OwnerId => NetworkId.OwnerId;
+	public int InstanceId => NetworkId.InstanceId;
+	public NetworkOwnership Ownership => NetworkId.Ownership;
+	public bool HasOwner => Ownership != NetworkOwnership.None;
+	public bool IsOwnedByMe => Ownership == NetworkOwnership.Local;
+	public bool IsOwnedByOther => Ownership == NetworkOwnership.Remote;
+
+	public bool IsStateAuthority => IsOwnedByMe;
+	public bool IsStateReplica => IsOwnedByOther;
+
+	#endregion
+
 	public string prefabKey = string.Empty;
-	public ulong ownerId;
 
 	/// <summary>
 	/// 1是场景物品 (SceneItemManager.SCENE_ITEM)
@@ -26,18 +41,11 @@ public class NetworkedItem : MonoBehaviour {
 	private Quaternion _lastSyncRotation;
 	private Vector3 _lastSyncVelocity;
 
-	public bool IsRemoteControlled { get; private set; }
 	public bool HasMeaningfulChange {
 		get {
-			if ((transform.position - _lastSyncPosition).sqrMagnitude> POSITION_EPSILON_SQR)
-				return true;
-
-			if (Quaternion.Angle(transform.rotation,_lastSyncRotation) > ROTATION_EPSILON)
-				return true;
-
-			if ((CurrentVelocity - _lastSyncVelocity).sqrMagnitude> VELOCITY_EPSILON_SQR)
-				return true;
-
+			if ((transform.position - _lastSyncPosition).sqrMagnitude > POSITION_EPSILON_SQR) return true;
+			if (Quaternion.Angle(transform.rotation, _lastSyncRotation) > ROTATION_EPSILON) return true;
+			if ((CurrentVelocity - _lastSyncVelocity).sqrMagnitude > VELOCITY_EPSILON_SQR) return true;
 			return false;
 		}
 	}
@@ -69,22 +77,11 @@ public class NetworkedItem : MonoBehaviour {
 	/// <summary>
 	/// 初始化或刷新网络身份
 	/// </summary>
-	public void SetupIdentity(ulong networkId, string prefabKey, ulong ownerId, ItemType sceneOrDropped, bool isRemote) {
-		this.networkId = networkId;
+	public void SetupIdentity(NetworkObjectId networkId, string prefabKey, ItemType sceneOrDropped, bool isRemote) {
+		this.NetworkId = networkId;
 		this.prefabKey = prefabKey;
-		this.ownerId = ownerId;
 		this.itemCreateType = sceneOrDropped;
 		CacheComponents();
-	}
-
-	/// <summary>
-	/// 重置身份状态
-	/// </summary>
-	public void ResetIdentity() {
-		networkId = 0;
-		prefabKey = string.Empty;
-		ownerId = 0;
-		itemCreateType = ItemType.NoneItem;
 	}
 
 	#endregion
@@ -116,10 +113,8 @@ public class NetworkedItem : MonoBehaviour {
 	/// </summary>
 	public bool IsInLocalInventory(System.Func<Item, bool> inHandDelegate) {
 		if (ItemObject == null || ItemObject.itemData == null) return false;
-
 		bool inBag = ItemObject.itemData.inBag;
 		bool inHand = inHandDelegate != null && inHandDelegate(ItemObject.itemData);
-
 		return inBag || inHand;
 	}
 
@@ -137,7 +132,6 @@ public class NetworkedItem : MonoBehaviour {
 	/// 设置为是否是远程接管状态
 	/// </summary>
 	public void SetRemoteControlled(bool state) {
-		IsRemoteControlled = state;
 		if (RigidBody != null) RigidBody.isKinematic = state;
 	}
 
@@ -148,7 +142,7 @@ public class NetworkedItem : MonoBehaviour {
 		transform.SetPositionAndRotation(position, rotation);
 
 		if (RigidBody != null && RigidBody.useGravity) RigidBody.linearVelocity = velocity;
-		
+
 		if (!gameObject.activeSelf) gameObject.SetActive(true);
 	}
 
@@ -156,11 +150,9 @@ public class NetworkedItem : MonoBehaviour {
 	/// 强制执行自我清理: 包含清理本地玩家背包内对应的 Item 数据, 并根据参数销毁世界实体
 	/// </summary>
 	public void ForceCleanup() {
-		if (networkId == 0) return;
-
+		if (!HasOwner) return;
 		// 1. 从背包中擦除对应数据
 		RemoveFromPlayerInventory();
-
 		// 2. 处理世界物理实体
 		gameObject.SetActive(false);
 		Destroy(gameObject);
@@ -179,7 +171,7 @@ public class NetworkedItem : MonoBehaviour {
 			var dropObj = item.GetDropObject(false);
 			if (dropObj == null) return false;
 
-			if (dropObj.TryGetComponent<NetworkedItem>(out var identity) && identity.networkId == networkId) {
+			if (dropObj.TryGetComponent<NetworkedItem>(out var identity) && identity.NetworkId == NetworkId) {
 				item.hasBeenDestroyed = true;
 				return true;
 			}

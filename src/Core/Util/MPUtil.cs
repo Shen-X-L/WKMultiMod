@@ -67,6 +67,26 @@ public static class MPUtil {
 		return hash;
 	}
 
+	private const uint FNV_offset_basis32 = 2166136261U;
+	private const uint FNV_prime32 = 16777619U;
+
+	public static unsafe uint Hash32(ReadOnlySpan<char> str) {
+		if (str.IsEmpty) return 0;
+
+		uint hash = FNV_offset_basis32;
+		fixed (char* ptr = str) {
+			char* current = ptr;
+			char* end = ptr + str.Length;
+
+			while (current < end) {
+				hash ^= *current;
+				hash *= FNV_prime32;
+				current++;
+			}
+		}
+		return hash;
+	}
+
 	#region[对象名称获取与路径构建]
 
 	/// <summary>

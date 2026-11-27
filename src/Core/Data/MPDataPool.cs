@@ -1,5 +1,4 @@
-﻿global using IDType = ulong;
-using System;
+﻿using System;
 using System.Buffers.Binary;
 
 namespace WKMPMod.Data;

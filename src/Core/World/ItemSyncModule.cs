@@ -56,11 +56,11 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	// 快照协议每帧最多发送/注册物品数量, 防止大批量物品导致帧率下降
 	private const int TombstonesPerChunk = 20;
 	// 被其他玩家拿走过的场景id集合 可能会重复多发
-	private HashSet<ulong> _sceneTombstones = new();
+	private HashSet<int> _sceneTombstones = new();
 	// 注册到场景缓存
-	private Dictionary<ulong, Item_Object> _sceneItems = new();
+	private Dictionary<int, Item_Object> _sceneItems = new();
 	// 主机端数据结构: TeamId 该队伍已销毁的物品 ID 集合
-	private Dictionary<string, HashSet<ulong>> _teamTombstones = new();
+	private Dictionary<string, HashSet<int>> _teamTombstones = new();
 	// 主机对每个玩家的发送协程
 	private Dictionary<IDType, Coroutine> _sendCoroutines = new();
 
@@ -77,23 +77,24 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		ResetState();
 	}
 
-	// 没有联机情况 清空死亡生物记录和死亡生物记录发送协程
-	public void OnLeave() {
-		// 没有联机情况 清空所有状态
-		if (!MPCore.IsReady) {
-			_sceneTombstones.Clear();
-			_sceneItems.Clear();
+	// 切换地图 清空场景物品拾取记录
+	public void OnChangeMap() {
+		// 清空所有状态
+		_sceneTombstones.Clear();
+		_sceneItems.Clear();
 
-			foreach (var tobstone in _teamTombstones.Values) tobstone.Clear();
-			_teamTombstones.Clear();
+		foreach (var tobstone in _teamTombstones.Values) tobstone.Clear();
+		_teamTombstones.Clear();
 
-			foreach (var coroutine in _sendCoroutines.Values)
-				if (coroutine != null) WorldSyncManager.Instance.StopCoroutine(coroutine);
-			_sendCoroutines.Clear();
+		foreach (var coroutine in _sendCoroutines.Values)
+			if (coroutine != null) WorldSyncManager.Instance.StopCoroutine(coroutine);
+		_sendCoroutines.Clear();
 
-			return;
-		}
 		ResetState();
+	}
+
+	public void OnLeave() {
+		OnChangeMap();
 	}
 
 	public void OnEnd() => OnLeave();
@@ -110,7 +111,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	public void ResetState() {
 		// 如果是场景切换 删除场景缓存物品记录
 		_sceneItems.Clear();
-		// 目前重启也会导致之前物品消失 
+		// TODO: 目前重启也会导致之前物品消失 
 		// 注释后 重启后物品消失不同步
 		_sceneTombstones.Clear();
 	}
@@ -122,7 +123,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		_sceneTombstones.Clear();
 		if (!MPSteamworks.IsHost) SendSceneRemoveChunkRequest();
 		else if (_teamTombstones.TryGetValue(MPCore.CurrentTeam, out var newTombstones))
-			_sceneTombstones = new HashSet<ulong>(newTombstones);
+			_sceneTombstones = new HashSet<int>(newTombstones);
 	}
 
 	/// <summary>
@@ -135,11 +136,9 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		// 由p2p创建的物品
 		if (itemObject.TryGetComponent<NetworkedItem>(out var tempIdentity)
 			&& tempIdentity.itemCreateType != ItemType.SceneItem) return;
-
 		// 生成场景序列Hash
-		ulong networkHashId = GetSceneNetworkId(itemObject);
+		int networkHashId = unchecked((int)GetSceneNetworkId(itemObject));
 		if (networkHashId == 0) return;
-
 		// 该场景物品在客机加载前就已经被别人拾取/销毁了
 		if (_sceneTombstones.Contains(networkHashId)) {
 			// 销毁对象并删除记录
@@ -151,8 +150,8 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		}
 		// 建立NetworkId
 		var identity = GetOrCreateIdentity(itemObject.gameObject);
-		identity.networkId = networkHashId;
-		identity.ownerId = default;
+		identity.NetworkId = networkHashId;
+		identity.OwnerId = default;
 		identity.itemCreateType = ItemType.SceneItem;
 
 		// 缓存到 O(1) 检索字典
@@ -165,10 +164,10 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	public void NotifyLocalRemove(NetworkedItem identity) {
 		if (identity == null || !MPCore.IsReady || identity?.itemCreateType != ItemType.SceneItem) return;
 		// 遗忘物品网络ID
-		_sceneItems.Remove(identity.networkId);
+		_sceneItems.Remove(identity.NetworkId);
 		BroadcastSceneRemove(identity);
 		// 重置网络ID
-		identity.networkId = 0;
+		identity.NetworkId = 0;
 	}
 
 	/// <summary>
@@ -177,7 +176,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	public void SceneToDropped(NetworkedItem identity) {
 		if (identity == null || !MPCore.IsReady || identity?.itemCreateType != ItemType.SceneItem) return;
 		// 遗忘物品网络ID
-		_sceneItems.Remove(identity.networkId);
+		_sceneItems.Remove(identity.NetworkId);
 		DroppedItemModule.Instance.ConvertFromScene(identity, MPSteamworks.UserSteamId, true);
 		BroadcastToDropped(identity);
 	}
@@ -193,17 +192,17 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 主客双方加载同一关卡后对同一 Item_Object 生成相同 ID, 实现精确匹配无需模糊搜索.
 	/// </para>
 	/// </summary>
-	private ulong GetSceneNetworkId(Item_Object itemObject) {
+	private uint GetSceneNetworkId(Item_Object itemObject) {
 		if (itemObject == null || itemObject.gameObject == null) return 0;
 		if (!itemObject.gameObject.scene.IsValid() || string.IsNullOrEmpty(itemObject.gameObject.scene.name))
 			return 0;
 
 		var identity = itemObject.GetComponent<NetworkedItem>();
 		if (identity != null && identity.itemCreateType == ItemType.SceneItem)
-			return identity.networkId;
+			return identity.NetworkId;
 
 		string path = MPUtil.BuildFullPath(itemObject.transform);
-		return MPUtil.Hash64("sceneItem:" + path);
+		return MPUtil.Hash32("sceneItem:" + path);
 	}
 
 	#endregion
@@ -217,7 +216,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	private void BroadcastSceneRemove(NetworkedItem identity) {
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.SceneItemSync);
 		writer.Put((byte)SceneItemSyncAction.Remove);
-		writer.Put(identity.networkId);
+		writer.Put(identity.NetworkId);
 
 		// 仅广播给物品同步队伍的玩家 和 主机必须的一份
 		var playerIds = RPManager.Instance.GetPlayersMatchingRule(RuleType.SyncSceneItem, true);
@@ -232,7 +231,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 				tombstones = new HashSet<ulong>();
 				_teamTombstones[MPCore.CurrentTeam] = tombstones;
 			}
-			tombstones.Add(identity.networkId);
+			tombstones.Add(identity.NetworkId);
 		}
 	}
 
@@ -286,11 +285,11 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleSceneToDropped"/>
 	/// </summary>
 	private void BroadcastToDropped(NetworkedItem identity) {
-		if (identity == null || identity.networkId == 0) return;
+		if (identity == null || identity.NetworkId == 0) return;
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.SceneItemSync);
 		writer.Put((byte)SceneItemSyncAction.SceneToDropped);
-		writer.Put(identity.networkId);
+		writer.Put(identity.NetworkId);
 
 		// 广播给其他开启场景物品同步的玩家
 		var playerIds = RPManager.Instance.GetPlayersMatchingRule(RuleType.SyncSceneItem, true);
@@ -306,7 +305,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 				tombstones = new HashSet<ulong>();
 				_teamTombstones[MPCore.CurrentTeam] = tombstones;
 			}
-			tombstones.Add(identity.networkId);
+			tombstones.Add(identity.NetworkId);
 		}
 	}
 
@@ -528,11 +527,11 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	public static bool IsBlacklisted(GameObject go) {
 		if (go == null) return false;
 		// 检查对象名称
-		if (IsBlacklisted(go.name))return true;
+		if (IsBlacklisted(go.name)) return true;
 		// 检查数据组件 Item_Object
-		if (go.TryGetComponent<Item_Object>(out var itemObj) && IsBlacklisted(itemObj.itemData))return true;
+		if (go.TryGetComponent<Item_Object>(out var itemObj) && IsBlacklisted(itemObj.itemData)) return true;
 		// 检查标签组件 ObjectTagger
-		if (go.TryGetComponent<ObjectTagger>(out var tagger) && IsBlacklisted(tagger))return true;
+		if (go.TryGetComponent<ObjectTagger>(out var tagger) && IsBlacklisted(tagger)) return true;
 		return false;
 	}
 
@@ -570,15 +569,14 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 
 	#region[	数据储存]
 
-	private Dictionary<ulong, NetworkedItem> _p2pItems = new();
-	private Dictionary<ulong, NetworkedItem> _ownedItems = new();
-	private ulong _nextLocalItemId = 1;     // 本地 P2P ID 自增计数器: 与 SteamId 组合确保全局唯一
+	private Dictionary<NetworkObjectId, NetworkedItem> _p2pItems = new();
+	private Dictionary<int, NetworkedItem> _ownedItems = new();
 
 	#endregion
 
 	#region[	申请冷却]
 
-	private readonly HashSet<ulong> _transferRequestWindow = new();// 窗口内申请记录 
+	private readonly HashSet<NetworkObjectId> _transferRequestWindow = new();// 窗口内申请记录 
 	private const float TRANSFER_REQUEST_COOLDOWN = 0.5f;// 所有者转移申请冷却
 	private float _transferRequestCooldownTimer;// 运行时冷却期
 
@@ -603,8 +601,8 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	// 缓存与队列 (复用集合避免 GC)
 	private readonly List<NetworkedItem> _sweepQueue = new();
 	private readonly List<NetworkedItem> _batchBuffer = new();
-	private readonly List<ulong> _localKeysCache = new();
-	private readonly List<ulong> _pendingRemoveKeys = new();
+	private readonly List<int> _localKeysCache = new();		// 每帧需要检查更新的物品列表
+	private readonly List<int> _pendingRemoveKeys = new();  // 失效物品,需要广播移除
 
 	private void ResetSweepState() {
 		_timer = 0f;
@@ -632,7 +630,6 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	public void OnResetMap() {
 		_p2pItems.Clear();
 		_ownedItems.Clear();
-		_nextLocalItemId = 1;
 
 		_transferRequestWindow.Clear();
 		_transferRequestCooldownTimer = 0f;
@@ -640,16 +637,13 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		ResetSweepState();
 	}
 
+	public void OnChangeMap() {
+		OnResetMap();
+	}
+
 	// 没有联机情况 清空死亡生物记录和死亡生物记录发送协程
 	public void OnLeave() {
-		_p2pItems.Clear();
-		_ownedItems.Clear();
-		_nextLocalItemId = 1;
-
-		_transferRequestWindow.Clear();
-		_transferRequestCooldownTimer = 0f;
-
-		ResetSweepState();
+		OnChangeMap();
 	}
 
 	public void OnEnd() => OnLeave();
@@ -707,12 +701,10 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 			ulong networkId = _localKeysCache[_scanIndex];
 			_scanIndex++;
 			scannedThisFrame++; // 只要检查了一个物品, 计数器就 +1
-
 			// 容错: 防止因其他逻辑提前从字典中删除了 key
 			if (!_ownedItems.TryGetValue(networkId, out var identity) || identity == null) continue;
-
 			// 二次校验物品有效性与失效判定
-			if (identity.gameObject == null || !identity.gameObject.activeInHierarchy || !identity.IsValidSyncItem()) 
+			if (identity.gameObject == null || !identity.gameObject.activeInHierarchy || !identity.IsValidSyncItem())
 				_pendingRemoveKeys.Add(networkId);
 			// 变化检测 (只要有变动就加入待发送队列)
 			else if (identity.HasMeaningfulChange) _sweepQueue.Add(identity);
@@ -755,13 +747,13 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 			_sweepIndex++;
 
 			// 跨帧二次有效性校验 (防止在前几帧冲刷期间物品被彻底 Destroy)
-			if (identity != null && identity.gameObject != null && identity.gameObject.activeInHierarchy) 
+			if (identity != null && identity.gameObject != null && identity.gameObject.activeInHierarchy)
 				_batchBuffer.Add(identity);
 		}
 
 		// 发送 Transform 批量包
 		if (_batchBuffer.Count > 0) BroadcastUpdateTransformBatch(_batchBuffer);
-		
+
 		// 如果队列已经全部发完, 关闭冲刷, 等待下一个 PeriodicUpdateInterval 触发
 		if (_sweepIndex >= _sweepQueue.Count) {
 			_isSweeping = false;
@@ -807,13 +799,13 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	public void NotifyLocalRemove(NetworkedItem identity) {
 		if (identity == null || !MPCore.IsReady || identity?.itemCreateType != ItemType.DroppedItem) return;
-		if (identity.ownerId == MPSteamworks.UserSteamId) {
+		if (identity.OwnerId == MPSteamworks.UserSteamId) {
 			// 我是所有者: 直接广播 Remove 并且仅隐藏物品而不移除
-			BroadcastRemove(identity.networkId, MPSteamworks.UserSteamId);
-			Forget(identity.networkId, false);
+			BroadcastRemove(identity.NetworkId, MPSteamworks.UserSteamId);
+			Forget(identity.NetworkId, false);
 		} else {
 			// 他人所有: 乐观拾取, 向所有者申请所有权
-			SendPickupRequest(identity.networkId, identity.ownerId);
+			SendPickupRequest(identity.NetworkId, identity.OwnerId);
 		}
 	}
 
@@ -846,20 +838,20 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		var identity = GetOrCreateIdentity(itemObject.gameObject);
 
 		// 如果没有同步组件 (或 ID 为空), 当场进行 P2P 注册
-		if (identity.networkId == 0 || identity.ownerId == default) {
-			identity.networkId = MPUtil.Hash64($"{MPSteamworks.UserSteamId}:{_nextLocalItemId++}"); // SteamId 命名空间 + 本地自增 = 全局唯一
+		if (identity.NetworkId == 0 || identity.OwnerId == default) {
+			identity.NetworkId = itemObject.gameObject.GetInstanceID();
 			identity.prefabKey = GetPrefabKey(itemObject);
-			identity.ownerId = MPSteamworks.UserSteamId; // 此物品的首任所有者
+			identity.OwnerId = MPSteamworks.UserSteamId; // 此物品的首任所有者
 			identity.itemCreateType = ItemType.DroppedItem;
-			_p2pItems[identity.networkId] = identity;
-			_ownedItems[identity.networkId] = identity;
+			_p2pItems[identity.NetworkId] = identity;
+			_ownedItems[identity.NetworkId] = identity;
 		} else {
 			// 如果它已经有网络 ID, 必须确保它存在于追踪字典中
-			if (!_p2pItems.ContainsKey(identity.networkId)) {
-				identity.ownerId = MPSteamworks.UserSteamId; // 此物品的所有者
+			if (!_p2pItems.ContainsKey(identity.NetworkId)) {
+				identity.OwnerId = MPSteamworks.UserSteamId; // 此物品的所有者
 				identity.itemCreateType = ItemType.DroppedItem;
-				_p2pItems[identity.networkId] = identity;
-				_ownedItems[identity.networkId] = identity;
+				_p2pItems[identity.NetworkId] = identity;
+				_ownedItems[identity.NetworkId] = identity;
 			}
 		}
 
@@ -873,20 +865,20 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	public void NotifyLocalTransfer(NetworkedItem identity) {
 		// 是玩家物品 清除异常的标签并结束
-		if (identity.ownerId == MPSteamworks.UserSteamId) {
+		if (identity.OwnerId == MPSteamworks.UserSteamId) {
 			identity.ItemObject.itemData.itemTags?.Remove(MPKeys.OTHER_PLAYER_ITEM);
 			return;
 		}
 		// 目标玩家不存在或已经离开
-		if (identity.ownerId == default || !MPSteamworks.Instance.Members.Any(f => f.Id == identity.ownerId)) {
-			BroadcastTransferConfirm(identity.networkId, identity.ownerId, MPSteamworks.UserSteamId);
-			identity.ownerId = MPSteamworks.UserSteamId;
-			_ownedItems[identity.networkId] = identity;
+		if (identity.OwnerId == default || !MPSteamworks.Instance.Members.Any(f => f.Id == identity.OwnerId)) {
+			BroadcastTransferConfirm(identity.NetworkId, identity.OwnerId, MPSteamworks.UserSteamId);
+			identity.OwnerId = MPSteamworks.UserSteamId;
+			_ownedItems[identity.NetworkId] = identity;
 			identity.ItemObject.itemData.itemTags?.Remove(MPKeys.OTHER_PLAYER_ITEM);
 			return;
 		}
 		// 向目标所有者发送所有权转移请求
-		SendTransferRequest(identity.networkId, identity.ownerId);
+		SendTransferRequest(identity.NetworkId, identity.OwnerId);
 	}
 
 	/// <summary>
@@ -896,11 +888,11 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	public void ConvertFromScene(NetworkedItem identity, IDType ownerId, bool isOwner) {
 		if (identity == null) return;
 
-		identity.ownerId = ownerId;
+		identity.OwnerId = ownerId;
 		identity.itemCreateType = ItemType.DroppedItem;
 
-		_p2pItems[identity.networkId] = identity;
-		if (isOwner) _ownedItems[identity.networkId] = identity;
+		_p2pItems[identity.NetworkId] = identity;
+		if (isOwner) _ownedItems[identity.NetworkId] = identity;
 	}
 
 	#endregion
@@ -912,11 +904,11 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleDropCreate"/>
 	/// </summary>
 	private void BroadcastDropCreate(NetworkedItem identity, Item_Object itemObject, Vector3 velocity) {
-		if (identity == null || itemObject == null || identity.networkId == 0) return;
+		if (identity == null || itemObject == null || identity.NetworkId == 0) return;
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.DroppedItemSync);
 		writer.Put((byte)DroppedItemSyncAction.Create);
-		writer.Put(identity.networkId);
+		writer.Put(identity.NetworkId);
 		writer.Put(identity.prefabKey);
 		writer.Put(itemObject.transform.position);
 		writer.Put(itemObject.transform.rotation);
@@ -1022,7 +1014,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 			var identity = batch[i];
 			identity.RememberSyncState();
 
-			writer.Put(identity.networkId);
+			writer.Put(identity.NetworkId);
 			writer.Put(identity.transform.position);
 			writer.Put(identity.transform.rotation);
 			writer.Put(identity.CurrentVelocity);
@@ -1053,7 +1045,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 
 		// 如果已经追踪过此 ID, 直接刷新状态
 		if (_p2pItems.TryGetValue(networkId, out var existing) && existing != null) {
-			existing.ownerId = senderId;
+			existing.OwnerId = senderId;
 			existing.ApplyRemoteState(position, rotation, velocity);
 			existing.SetRemoteControlled(senderId != MPSteamworks.UserSteamId);
 			return;
@@ -1103,7 +1095,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		}
 
 		// 所有权异常 (不应发生): 拒绝申请
-		if (identity.ownerId != MPSteamworks.UserSteamId || !_ownedItems.ContainsKey(networkId)) {
+		if (identity.OwnerId != MPSteamworks.UserSteamId || !_ownedItems.ContainsKey(networkId)) {
 			SendPickupReject(networkId, requesterId);
 			return;
 		}
@@ -1135,7 +1127,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 			// 否则下次扔出来时,依然附带旧的 OwnerId,导致别人的拾取申请被拒
 			if (!_p2pItems.TryGetValue(networkId, out var identity) || identity == null) return;
 			var itemObject = identity.GetComponent<Item_Object>();
-			identity.networkId = 0;
+			identity.NetworkId = 0;
 			_p2pItems.Remove(networkId);
 			return;
 		}
@@ -1179,14 +1171,14 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		}
 
 		// 所有权异常 (不应发生): 拒绝申请
-		if (identity.ownerId != MPSteamworks.UserSteamId || !_ownedItems.ContainsKey(networkId)) {
+		if (identity.OwnerId != MPSteamworks.UserSteamId || !_ownedItems.ContainsKey(networkId)) {
 			SendTransferReject(networkId, requesterId);
 			return;
 		}
 
 		// 权限转移 并 添加所有者标记
-		identity.ownerId = requesterId;
-		_ownedItems.Remove(identity.networkId);
+		identity.OwnerId = requesterId;
+		_ownedItems.Remove(identity.NetworkId);
 		identity.SetRemoteControlled(true);
 		var itemData = identity.ItemObject.itemData;
 		itemData.itemTags ??= new List<string>();
@@ -1212,21 +1204,21 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		if (networkId == 0 || !_p2pItems.TryGetValue(networkId, out var identity) || identity == null) return;
 
 		// 转移所有权
-		identity.ownerId = newOwnerId;
+		identity.OwnerId = newOwnerId;
 		// 缓存数据
 		var itemData = identity.ItemObject.itemData;
 
 		// 额外标签处理
 		// 保底校验 虽然应该在HandleTransferRequest时进行过处理 存在其他玩家向本玩家未申请直接转移的可能
 		if (oldOwnerId == MPSteamworks.UserSteamId) {
-			_ownedItems.Remove(identity.networkId);
+			_ownedItems.Remove(identity.NetworkId);
 			identity.SetRemoteControlled(true);
 			itemData.itemTags ??= new List<string>();
 			if (!itemData.itemTags.Contains(MPKeys.OTHER_PLAYER_ITEM))
 				itemData.itemTags.Add(MPKeys.OTHER_PLAYER_ITEM);
 		} else if (newOwnerId == MPSteamworks.UserSteamId) {
 			// 所有权转移到本玩家
-			_ownedItems[identity.networkId] = identity;
+			_ownedItems[identity.NetworkId] = identity;
 			identity.SetRemoteControlled(false);
 			itemData.itemTags?.Remove(MPKeys.OTHER_PLAYER_ITEM);
 		}
@@ -1316,25 +1308,19 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		string prefabKey, Vector3 position, Quaternion rotation, ulong networkId = 0, IDType ownerId = 0
 	) {
 		if (!MPUtil.TryGetItemPrefab(prefabKey, out Item_Object prefab)) return (null, null);
-
 		// 记录 Prefab 原始状态并临时关闭 Prefab
 		bool originalActive = prefab.gameObject.activeSelf;
 		prefab.gameObject.SetActive(false);
-
 		// 克隆对象
 		var itemComponent = Object.Instantiate(prefab, position, rotation);
-
 		// 还原预制体状态
 		prefab.gameObject.SetActive(originalActive);
-
 		// 创建失败
 		if (itemComponent == null) return (null, null);
-
 		// 完成网络数据的配置
 		var identity = GetOrCreateIdentity(itemComponent.gameObject);
 		if (networkId != 0) identity.SetupIdentity(networkId, prefabKey, ownerId, ItemType.DroppedItem, true);
 		if (ownerId != MPSteamworks.UserSteamId && ownerId != default) itemComponent.itemData.itemTags.Add(MPKeys.OTHER_PLAYER_ITEM);
-
 		// 获取所在关卡
 		var closeLevelRoot = WorldLoader.GetClosestLevelToPosition(position);
 		var nowLevelRoot = WorldLoader.GetCurrentLevelFromBounds();
@@ -1344,10 +1330,8 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		// 绑定数据
 		if (itemComponent.itemData != null)
 			itemComponent.itemData.InitializeItemData(itemComponent);
-
 		// 正常激活
 		itemComponent.gameObject.SetActive(true);
-
 		return (itemComponent, identity);
 	}
 
@@ -1379,13 +1363,10 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	public void ForceCleanupItemPhysicalAndInventory(ulong networkId) {
 		if (networkId == 0) return;
-
 		// 物体存在判断
 		if (!_p2pItems.TryGetValue(networkId, out var identity) || identity == null) return;
-
 		// 委派给组件自身完成清理
 		identity.ForceCleanup();
-
 		// 清除记录
 		_p2pItems.Remove(networkId);
 	}
@@ -1432,42 +1413,35 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		return _blacklistedPrefabNames.Contains(MPUtil.CleanCloneName(prefabName));
 	}
 
-	/// <summary>检查 Item 数据是否在黑名单 (物品标签).</summary>
+	/// <summary>
+	/// 检查 Item 数据是否在黑名单 (物品标签).
+	/// </summary>
 	public static bool IsBlacklisted(Item item) {
 		if (item == null) return false;
-
 		if (item.itemTags != null)
 			foreach (var tag in item.itemTags)
 				if (_blacklistedItemTags.Contains(tag)) return true;
-
 		return false;
 	}
 
-	/// <summary>检查 ObjectTagger 是否在黑名单.</summary>
+	/// <summary>
+	/// 检查 ObjectTagger 是否在黑名单.
+	/// </summary>
 	public static bool IsBlacklisted(ObjectTagger tagger) {
 		if (tagger?.tags == null) return false;
-
 		foreach (var tag in tagger.tags)
 			if (_blacklistedObjectTagger.Contains(tag)) return true;
-
 		return false;
 	}
 
 	public static bool IsBlacklisted(GameObject go) {
 		if (go == null) return false;
-
 		// 检查对象名称
-		if (IsBlacklisted(go.name))
-			return true;
-
+		if (IsBlacklisted(go.name)) return true;
 		// 检查数据组件 Item_Object
-		if (go.TryGetComponent<Item_Object>(out var itemObj) && IsBlacklisted(itemObj.itemData))
-			return true;
-
+		if (go.TryGetComponent<Item_Object>(out var itemObj) && IsBlacklisted(itemObj.itemData)) return true;
 		// 检查标签组件 ObjectTagger
-		if (go.TryGetComponent<ObjectTagger>(out var tagger) && IsBlacklisted(tagger))
-			return true;
-
+		if (go.TryGetComponent<ObjectTagger>(out var tagger) && IsBlacklisted(tagger)) return true;
 		return false;
 	}
 
@@ -1488,6 +1462,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	}
 
 	#endregion
+
 }
 
 public static class ItemSyncBridge {
@@ -1497,7 +1472,7 @@ public static class ItemSyncBridge {
 	public static void OnLocalPickup(Item_Object itemObject) {
 		if (itemObject == null || !MPCore.IsReady || !itemObject.TryGetComponent<NetworkedItem>(out var identity)) return;
 
-		MPMain.LogInfo($"[MP ItemSync] LocalPickup: {itemObject.name}, ID={identity.networkId}, Owner={identity.ownerId}");
+		MPMain.LogInfo($"[MP ItemSync] LocalPickup: {itemObject.name}, ID={identity.NetworkId}, Owner={identity.OwnerId}");
 
 		if (identity.itemCreateType == ItemType.SceneItem) {
 			// 场景物品被拾取
@@ -1530,27 +1505,27 @@ public static class ItemSyncBridge {
 			return true;
 		} else if (identity.itemCreateType == ItemType.DroppedItem) {
 			// 其他人物品 申请所有权
-			if (itemObject.itemData.HasTag(MPKeys.OTHER_PLAYER_ITEM) || identity.ownerId != MPSteamworks.UserSteamId) {
+			if (identity.OwnerId != MPSteamworks.UserSteamId) {
 				DroppedItemModule.Instance.NotifyLocalTransfer(identity);
 				return false;
 			} else return true;
 		} else MPMain.LogError($"未知物品创建方式");
-		
+
 		return false;
 	}
 
 	public static bool OnLocalRemove(Item_Object itemObject) {
 		if (itemObject == null || !MPCore.IsReady || !itemObject.TryGetComponent<NetworkedItem>(out var identity)) return true;
 
-		MPMain.LogInfo($"[MP ItemSync] LocalRemove: {itemObject.name}, ID={identity.networkId}, Owner={identity.ownerId}");
+		MPMain.LogInfo($"[MP ItemSync] LocalRemove: {itemObject.name}, ID={identity.NetworkId}, Owner={identity.OwnerId}");
 
 		if (identity.itemCreateType == ItemType.SceneItem) {
-			// 场景物品被移动 广播所有权转移
+			// 场景物品消失 广播物品消失
 			SceneItemModule.Instance.NotifyLocalRemove(identity);
 			return true;
 		} else if (identity.itemCreateType == ItemType.DroppedItem) {
 			// 其他人物品 申请所有权
-			if (itemObject.itemData.HasTag(MPKeys.OTHER_PLAYER_ITEM) || identity.ownerId != MPSteamworks.UserSteamId) {
+			if (identity.OwnerId != MPSteamworks.UserSteamId) {
 				DroppedItemModule.Instance.NotifyLocalTransfer(identity);
 				return false;
 			} else {
@@ -1559,7 +1534,7 @@ public static class ItemSyncBridge {
 				return true;
 			}
 		} else {
-			MPMain.LogError($"未知物品创建方式 HasTag:{itemObject.itemData.HasTag(MPKeys.OTHER_PLAYER_ITEM)} ownerId:{identity.ownerId}");
+			MPMain.LogError($"未知物品创建方式 HasTag:{itemObject.itemData.HasTag(MPKeys.OTHER_PLAYER_ITEM)} ownerId:{identity.OwnerId}");
 		}
 
 		return false;

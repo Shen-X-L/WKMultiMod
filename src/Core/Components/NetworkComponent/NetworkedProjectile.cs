@@ -1,28 +1,21 @@
 ﻿using HarmonyLib;
-using Steamworks.ServerList;
-using System;
-using System.Collections.Generic;
-using System.Text;
-using System.Xml;
 using UnityEngine;
-using UnityEngine.Rendering;
 using WKMPMod.Core;
 using WKMPMod.Data;
 using WKMPMod.RemotePlayers;
 using WKMPMod.World;
-using static AIGameEntity;
+using static Patch_Projectile;
 
 namespace WKMPMod.Components;
 
-public enum ProjectileType { 
+public enum ProjectileType {
 	Grapple,// 钩子
-	Rebar,	// 矛
-	Homing,	// 自追踪
-	Boomerang,	// 回旋镖
+	Rebar,  // 矛
+	Homing, // 自追踪
+	Boomerang,  // 回旋镖
 	Base,   // 基类
 	Unknown,// 未知子类
 }
-
 
 public enum ProjectileSyncState : byte {
 	Flying,     // 其他: 常规飞行		Grapple: 钻头飞行,手柄停留在手部
@@ -32,7 +25,74 @@ public enum ProjectileSyncState : byte {
 	DropHand,   // Grapple: 松开手柄,钻头停留,手柄向钻头移动
 }
 
-public class NetworkedProjectile : MonoBehaviour {
+public struct ProjectileData : INetworkSerializable {
+	public int uniqueId;
+	public string prefabName;
+
+	public Vector3 position;
+	public Quaternion rotation;
+	public Vector3 velocity;
+
+	public float gravity;
+	public float airResistance;
+	public float velocityMultiplier;
+	public float lifetime;
+
+	public void Serialize(DataWriter writer) {
+		writer.Put(uniqueId);
+		writer.Put(prefabName);
+
+		writer.Put(position);
+		writer.Put(rotation);
+		writer.Put(velocity);
+
+		writer.Put(gravity);
+		writer.Put(airResistance);
+		writer.Put(velocityMultiplier);
+		writer.Put(lifetime);
+	}
+
+	public void Deserialize(DataReader reader) {
+		uniqueId = reader.GetInt();
+		prefabName = reader.GetString();
+
+		position = reader.GetVector3();
+		rotation = reader.GetQuaternion();
+		velocity = reader.GetVector3();
+
+		gravity = reader.GetFloat();
+		airResistance = reader.GetFloat();
+		velocityMultiplier = reader.GetFloat();
+		lifetime = reader.GetFloat();
+	}
+
+	/// <summary>
+	/// 获取投射物初始化数据
+	/// </summary>
+	public static ProjectileData CaptureProjectileData(Projectile projectile) {
+		return new ProjectileData {
+			uniqueId = projectile.gameObject.GetInstanceID(),
+			prefabName = projectile.gameObject.name.Replace("(Clone)", string.Empty).Trim(),
+
+			position = projectile.transform.position,
+			rotation = projectile.transform.rotation,
+			velocity = velocityField(projectile),
+
+			gravity = projectile.gravity,
+			airResistance = projectile.airResistance,
+			velocityMultiplier = velocityMultiplierField(projectile),
+			lifetime = projectile.lifetime
+		};
+	}
+}
+
+public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
+
+	#region[INetworkedObject实现]
+
+
+
+	#endregion
 
 	#region[静态反射工具]
 	public static readonly AccessTools.FieldRef<Projectile_Grapple, bool> latchedField =
@@ -97,20 +157,9 @@ public class NetworkedProjectile : MonoBehaviour {
 	public bool HasMeaningfulChange {
 		get {
 			if (projectile == null) return false;
-
-			Vector3 currentPos = projectile.transform.position;
-			Quaternion currentRot = projectile.transform.rotation;
-			Vector3 currentVel = Patch_Projectile.velocityField(projectile);
-
-			if ((currentPos - _lastSyncPosition).sqrMagnitude > SNAPSHOT_POS_EPSILON_SQR)
-				return true;
-
-			if (Quaternion.Angle(currentRot, _lastSyncRotation) > SNAPSHOT_ROT_EPSILON)
-				return true;
-
-			if ((currentVel - _lastSyncVelocity).sqrMagnitude > SNAPSHOT_VEL_EPSILON_SQR)
-				return true;
-
+			if ((projectile.transform.position - _lastSyncPosition).sqrMagnitude > SNAPSHOT_POS_EPSILON_SQR) return true;
+			if (Quaternion.Angle(projectile.transform.rotation, _lastSyncRotation) > SNAPSHOT_ROT_EPSILON) return true;
+			if ((Patch_Projectile.velocityField(projectile) - _lastSyncVelocity).sqrMagnitude > SNAPSHOT_VEL_EPSILON_SQR) return true;
 			return false;
 		}
 	}
@@ -130,7 +179,7 @@ public class NetworkedProjectile : MonoBehaviour {
 		projectile = GetComponent<Projectile>();
 		if (projectile == null) {
 			MPMain.LogError("Projectile is null");
-			return; 
+			return;
 		}
 		projectileType = projectile.GetType().Name switch {
 			nameof(Projectile_ReturnRebar) => ProjectileType.Rebar,
@@ -155,7 +204,7 @@ public class NetworkedProjectile : MonoBehaviour {
 	/// 其余类型暂定
 	/// </summary>
 	private void Update() {
-		if (!IsRemote)return;
+		if (!IsRemote) return;
 		if (projectileType == ProjectileType.Grapple) GrappleUpdate();
 	}
 
@@ -195,7 +244,7 @@ public class NetworkedProjectile : MonoBehaviour {
 	}
 
 	private bool InitializeRebar() {
-		if (projectile is not Projectile_ReturnRebar rebar)return false;
+		if (projectile is not Projectile_ReturnRebar rebar) return false;
 		rebar.recoveryRootObject?.gameObject.SetActive(false);
 		rebar.recoveryPrimeRootObject?.gameObject.SetActive(false);
 		if (rebar.transform.Find("Rebar Handhold")
@@ -206,7 +255,7 @@ public class NetworkedProjectile : MonoBehaviour {
 	}
 
 	private bool InitializeBoomerang() {
-		if (projectile is not Projectile_Boomerang)return false;
+		if (projectile is not Projectile_Boomerang) return false;
 		return true;
 	}
 	#endregion
@@ -218,9 +267,9 @@ public class NetworkedProjectile : MonoBehaviour {
 		if (IsRemote || !IsValidState(state) || CurrentState == state) return;
 		CurrentState = state;
 
-		if (projectileType == ProjectileType.Grapple) 
+		if (projectileType == ProjectileType.Grapple)
 			ProjectileSyncModule.Instance?.BroadcastGrappleState(this, state);
-		else  ProjectileSyncModule.Instance?.BroadcastMotionSync(this, true);
+		else ProjectileSyncModule.Instance?.BroadcastMotionSync(this, true);
 	}
 
 	private bool IsValidState(ProjectileSyncState state) {
@@ -229,16 +278,16 @@ public class NetworkedProjectile : MonoBehaviour {
 				state == ProjectileSyncState.Flying
 				|| state == ProjectileSyncState.HasHit
 				|| state == ProjectileSyncState.Recalling
-				|| state == ProjectileSyncState.Attached 
+				|| state == ProjectileSyncState.Attached
 				|| state == ProjectileSyncState.DropHand,
 
 			ProjectileType.Rebar =>
-				state == ProjectileSyncState.Flying 
+				state == ProjectileSyncState.Flying
 				|| state == ProjectileSyncState.HasHit
 				|| state == ProjectileSyncState.Recalling,
 
 			ProjectileType.Boomerang =>
-				state == ProjectileSyncState.Flying 
+				state == ProjectileSyncState.Flying
 				|| state == ProjectileSyncState.Recalling,
 			ProjectileType.Homing =>
 				state == ProjectileSyncState.Flying,
@@ -246,8 +295,8 @@ public class NetworkedProjectile : MonoBehaviour {
 		};
 	}
 
-	public void ApplyMotionSync(ProjectileSyncState state,uint sequence,
-		Vector3 position,Quaternion rotation,Vector3 velocity
+	public void ApplyMotionSync(ProjectileSyncState state, uint sequence,
+		Vector3 position, Quaternion rotation, Vector3 velocity
 	) {
 		if (!IsRemote || !IsNewerSequence(sequence)) return;
 		if (projectile == null) return;

@@ -20,7 +20,7 @@ public class WorldSyncManager : MonoSingleton<WorldSyncManager> {
 	}
 
 	public void OnSceneLoaded(Scene scene, LoadSceneMode mode) {
-		ResetAll();
+		ResetMapAll();
 	}
 
 	public void RegisterModule(ISyncModule module) {
@@ -47,8 +47,12 @@ public class WorldSyncManager : MonoSingleton<WorldSyncManager> {
 		}
 	}
 
-	public void ResetAll() {
+	public void ResetMapAll() {
 		foreach (var module in _modules.Values) module.OnResetMap();
+	}
+
+	public void ChangeMapAll() {
+		foreach (var module in _modules.Values) module.OnChangeMap();
 	}
 
 	public void LeaveAll() {
@@ -99,6 +103,11 @@ public interface ISyncModule {
 	/// 场景重启状态重置 
 	/// </summary>
 	void OnResetMap();
+
+	/// <summary>
+	/// 场景切换状态重置 
+	/// </summary>
+	void OnChangeMap();
 
 	/// <summary>
 	/// 大厅连接断线状态重置 
