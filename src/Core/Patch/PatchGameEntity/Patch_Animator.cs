@@ -1,5 +1,4 @@
-using DarkMachine.AI;
-using DG.Tweening.Plugins.Core;
+﻿using DarkMachine.AI;
 using HarmonyLib;
 using System;
 using System.Collections.Concurrent;
@@ -10,203 +9,10 @@ using System.Runtime.CompilerServices;
 using UnityEngine;
 using WKMPMod.Components;
 using WKMPMod.Core;
-using WKMPMod.Data;
-using WKMPMod.NetWork;
 using WKMPMod.World;
 
 namespace WKMPMod.Patch;
 
-[HarmonyPatch(typeof(GameEntity))]
-public class Patch_GameEntity {
-	#region[伤害同步]
-
-	// DEN_Mother 没调用父类Damage
-	[HarmonyPatch(nameof(GameEntity.Damage))]
-	[HarmonyPrefix]
-	public static void Patch_Damage(GameEntity __instance, Damageable.DamageInfo info) {
-		EnemySyncModule.Instance.SendEnemyDamage(__instance, info);
-	}
-
-	#endregion
-
-	#region[实体生命周期拦截]
-
-	// DEN_Teeth DEN_EngravedDoor 没调用父类OnDisable OnEnable
-	// DEN_Hunter 没调用父类OnDisable
-
-	/// <summary>
-	/// 监听 GameEntity 启用/生成,提供增量扫描数据源
-	/// </summary>
-	[HarmonyPatch(nameof(GameEntity.OnEnable))]
-	[HarmonyPostfix]
-	public static void Patch_OnEnable(GameEntity __instance) {
-		EnemySyncModule.Instance?.OnEntityEnabled(__instance);
-	}
-
-	/// <summary>
-	/// 监听 GameEntity 禁用/销毁,立即通知注销记录
-	/// </summary>
-	[HarmonyPatch(nameof(GameEntity.OnDisable))]
-	[HarmonyPrefix]
-	public static void Patch_OnDisable(GameEntity __instance) {
-		EnemySyncModule.Instance?.OnEntityDisabled(__instance);
-	}
-
-	#endregion
-
-	#region[生物死亡同步]
-
-	/// <summary>
-	/// 监听 GameEntity 死亡,立即通知注销记录
-	/// </summary>
-	[HarmonyPatch(nameof(GameEntity.Kill), new[] { typeof(string), typeof(Damageable.DamageInfo) })]
-	[HarmonyPrefix]
-	public static void Patch_Prefix_Kill(GameEntity __instance, out bool __state) {
-		__state = __instance.dead;
-	}
-	[HarmonyPatch(nameof(GameEntity.Kill), new[] { typeof(string), typeof(Damageable.DamageInfo) })]
-	[HarmonyPostfix]
-	public static void Patch_Postfix_Kill(GameEntity __instance, string type, bool __state) {
-		// 执行前未死亡,执行后死亡 视为第一次死亡
-		if (!__state && __instance.dead) EnemySyncModule.Instance.OnEntityKill(__instance, type);
-	}
-
-	#endregion
-}
-
-/// <summary>
-/// 管道血手
-/// </summary>
-[HarmonyPatch(typeof(DEN_VentThing))]
-public class Patch_DEN_VentThing {
-	[HarmonyPatch(nameof(DEN_VentThing.Damage))]
-	[HarmonyPrefix]
-	public static void Patch_Damage(DEN_VentThing __instance, Damageable.DamageInfo info) {
-		EnemySyncModule.Instance.SendEnemyDamage(__instance, info);
-	}
-}
-
-/// <summary>
-/// 无人机
-/// </summary>
-[HarmonyPatch(typeof(DEN_Drone))]
-public static class Patch_DEN_Drone {
-
-	/// <summary>
-	/// 将 DEN_Drone.OnCollisionEnter 中旧版的
-	/// CreateDamageInfo(float, string)
-	/// 替换为 Mod 提供的带 Drone Source 的版本
-	/// </summary>
-	[HarmonyTranspiler]
-	[HarmonyPatch(typeof(DEN_Drone), "OnCollisionEnter")]
-	public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) {
-		var codes = new List<CodeInstruction>(instructions);
-
-		// 定义目标方法与 Helper 方法
-		var originalMethod = AccessTools.Method(
-			typeof(Damageable.DamageInfo),
-			nameof(Damageable.DamageInfo.CreateDamageInfo),
-			new[] { typeof(float), typeof(string) }
-		);
-		var helperMethod = AccessTools.Method(typeof(Patch_DEN_Drone), nameof(Patch_DEN_Drone.CreateDamageInfo));
-
-		// 方法存在性校验
-		if (originalMethod == null) {
-			MPMain.LogWarning("[Transpiler] DamageInfo.CreateDamageInfo(float,string) 不存在");
-			return codes;
-		}
-
-		// 寻找调用 CreateDamageInfo 的 IL 指令索引
-		int targetIndex = codes.FindIndex(c => c.Calls(originalMethod));
-		if (targetIndex == -1) {
-			MPMain.LogWarning("[Transpiler] DEN_Drone.OnCollisionEnter -> DamageInfo.CreateDamageInfo(float,string) 不存在");
-			return codes;
-		}
-
-		// 直接把原 Call 指令修改为 Ldarg_0
-		codes[targetIndex].opcode = OpCodes.Ldarg_0;
-		codes[targetIndex].operand = null;
-
-		// 在 targetIndex + 1 处追加调用 Helper 方法
-		codes.Insert(targetIndex + 1, new CodeInstruction(OpCodes.Call, helperMethod));
-		return codes;
-	}
-
-	/// <summary>
-	/// 实际由 IL 调用的辅助函数
-	/// </summary>
-	public static Damageable.DamageInfo CreateDamageInfo(float amount, string objectType, DEN_Drone source) {
-		return Damageable.DamageInfo.CreateDamageInfo(amount, objectType, new List<string> { "drone" }, source);
-	}
-}
-
-/// <summary>
-/// 噬菌体
-/// </summary>
-[HarmonyPatch(typeof(DEN_Phage))]
-public static class Patch_DEN_Phage {
-	public static readonly AccessTools.FieldRef<DEN_BasicNavigator, bool> canSeeTargetField =
-		AccessTools.FieldRefAccess<DEN_BasicNavigator, bool>("canSeeTarget");
-	public static readonly AccessTools.FieldRef<DEN_BasicNavigator, bool> canRememberTargetField =
-		AccessTools.FieldRefAccess<DEN_BasicNavigator, bool>("canRememberTarget");
-	private static readonly AccessTools.FieldRef<DEN_Phage, float> _lookBlendField =
-		AccessTools.FieldRefAccess<DEN_Phage, float>("lookBlend");
-	private static readonly AccessTools.FieldRef<DEN_Phage, BuffContainer> _lookDebuffField =
-		AccessTools.FieldRefAccess<DEN_Phage, BuffContainer>("lookDebuff");
-	private static readonly AccessTools.FieldRef<DEN_Phage, float> _stunTimeField = 
-		AccessTools.FieldRefAccess<DEN_Phage, float>("stunTime");
-
-	private static readonly Action<DEN_Phage> InvokeDataLerp =
-		AccessTools.MethodDelegate<Action<DEN_Phage>>(AccessTools.Method(typeof(DEN_Phage), "DataLerp"));
-
-	[HarmonyPatch("OnAttackHit")]
-	[HarmonyPrefix]
-	public static void Patch_OnAttackHit(DEN_Phage __instance, GameEntity hitEntity) {
-		PhageSyncFeature.PhageOnAttackHit(__instance, hitEntity);
-	}
-
-	[HarmonyPatch(nameof(DEN_Phage.Damage))]
-	[HarmonyPrefix]
-	public static void Patch_Damage(DEN_Phage __instance, Damageable.DamageInfo info) {
-		EnemySyncModule.Instance.SendEnemyDamage(__instance, info);
-	}
-
-	[HarmonyPatch(nameof(DEN_Phage.LookCheck))]
-	[HarmonyPrefix]
-	public static bool Patch_LookCheck(DEN_Phage __instance) {
-		MPMain.LogDebug($"target: {__instance.target} player: {ENT_Player.GetPlayer()?.transform} isEqual: {__instance.target == ENT_Player.GetPlayer().transform}");
-		// 索敌为玩家时 正常执行
-		if (__instance.target == ENT_Player.GetPlayer().transform) return true;
-		// 获取并更新 lookBlend (等价于 lookBlend = Mathf.Lerp(lookBlend, 0, Time.deltaTime))
-		float currentBlend = _lookBlendField(__instance);
-		float newBlend = Mathf.Lerp(currentBlend, 0f, Time.deltaTime);
-		_lookBlendField(__instance) = newBlend;
-		// 获取 lookDebuff 并调用 SetMultiplier
-		BuffContainer debuff = _lookDebuffField(__instance);
-		if (debuff != null) debuff.SetMultiplier(newBlend);
-		// 相机抖动: 视线丢失时抖动相机,抖动幅度随 lookBlend 变化
-		ENT_Player.playerObject.camRoot.ShakeCamera(__instance.lookCamShake * newBlend * (Mathf.Sin(Time.time * 3f) + 1f) * Time.deltaTime);
-		// 调用私有方法 DataLerp()
-		InvokeDataLerp(__instance);
-		return false;
-	}
-
-	[HarmonyPatch(nameof(DEN_Phage.Update))]
-	[HarmonyPrefix]
-	public static bool Patch_Update(DEN_Phage __instance) {
-		if (!__instance.locked) return true;
-		float stunTime = _stunTimeField(__instance);
-		if (stunTime > 0f) {
-			stunTime -= Time.deltaTime;
-			if (stunTime <= 0f) __instance.stunRecoverEvent.Invoke();
-			_stunTimeField(__instance) = stunTime;
-		}
-		return false;
-	}
-}
-
-
-#region[动画同步]
 
 public static class AnimatorInterceptor {
 	#region [IL 定位]
@@ -368,7 +174,7 @@ public static class AnimatorInterceptor {
 			}
 
 			// 未查找到对应函数时打印日志
-			if (!foundAny) 
+			if (!foundAny)
 				MPMain.LogError($"Method '{methodName}' not found in {scope.TargetType.Name}");
 		}
 	}
@@ -542,19 +348,3 @@ public static class AnimatorInterceptor {
 		return feature.Entity.IsNetworkControlled == false;
 	}
 }
-
-#endregion
-
-#region[目标组件同步]
-
-[HarmonyPatch(typeof(AITargetComponent))]
-public static class Patch_AITargetComponent {
-
-	[HarmonyPostfix]
-	[HarmonyPatch(nameof(AITargetComponent.CheckForTarget))]
-	public static void Patch_CheckForTarget(AITargetComponent __instance) {
-		TargetSyncFeature.OnCheckForTarget(__instance);
-	}
-}
-
-#endregion

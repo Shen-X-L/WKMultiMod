@@ -102,7 +102,7 @@ public class Patch_HandItem_Piton_PitonHit {
 // 投射物碰撞命中时生成的可攀爬对象已迁移至Patch_Projectile
 
 [HarmonyPatch(typeof(CL_Handhold))]
-public class Patch_CL_Handhold_PitonSync {
+public class Patch_CL_Handhold {
 	/// <summary>
 	/// Hook 抓握开始
 	/// </summary>
