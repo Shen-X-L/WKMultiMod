@@ -75,10 +75,11 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 
 	private readonly DEN_Barnacle _barnacle;
 	private readonly NetworkedGameEntity _net;
-	// 被远程玩家抓住的触手 → 抓住者与开始时间
+	// 抓住远程玩家的触手 → 抓住者与开始时间
 	private readonly Dictionary<byte, (IDType holder, float since)> _heldByRemote = new();
 	// 正抓着本机玩家的触手
 	private readonly HashSet<byte> _heldHere = new();
+	// 是否在应用状态
 	private static bool _applying;
 
 	public bool IsOwner => _net.IsOwnedByMe;
@@ -109,7 +110,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	#region[IFrameUpdateFeature]
 
 	/// <summary>
-	/// 抓住者离开房间, 或太久没收到松开: 触手收回
+	/// 被抓住者离开房间, 或太久没收到松开: 触手收回
 	/// </summary>
 	public void OnUpdate(float deltaTime) {
 		if (_heldByRemote.Count == 0 || Time.frameCount % 60 != 0) return;
@@ -155,9 +156,13 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	/// </summary>
 	public bool AllowAI(Barnacle_Tongue_Basic tongue, byte index) {
 		if (_heldByRemote.ContainsKey(index)) return false;
+		// 非搜索状态 || (搜索状态 && 是所有者)
 		return State(tongue) != Barnacle_Tongue_Core.TongueState.searching || _net.IsOwnedByMe;
 	}
 
+	/// <summary>
+	/// 舌头伸出广播, 远程订阅者玩家不执行AI 不会调用
+	/// </summary>
 	public void OnExtend(Barnacle_Tongue_Basic tongue, byte index) {
 		if (_applying) return;
 		Vector3 local = _barnacle.transform.InverseTransformPoint(TargetPoint(tongue));
@@ -166,16 +171,23 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 		Send(Message.Extend, index, MPSteamworks.UserSteamId, w => { w.Put(local); w.Put(reachTime); w.Put(wander); });
 	}
 
+	/// <summary>
+	/// 舌头回收, heldLocalPlayer是HOOK返回是否在回收前抓住的是玩家
+	/// 在这里进行状态区分后有抹除 有什么用?
+	/// </summary>
 	public void OnRetract(byte index, bool heldLocalPlayer, bool forced) {
 		if (_applying) return;
-		bool released = _heldHere.Remove(index) || heldLocalPlayer;
-		if (_heldByRemote.Remove(index)) forced = true; // 打断了别人身上的触手
-		bool releaseAll = forced || released;
+		bool released = _heldHere.Remove(index) || heldLocalPlayer;// 断开前是抓住玩家
+		forced = _heldByRemote.Remove(index));// 断开前是抓住别人
+		bool releaseAll = forced || released;// 抹除了不同状态? 为什么?
 		Send(Message.Retract, index, MPSteamworks.UserSteamId, w => w.Put(releaseAll));
 	}
 
 	/// <summary>
 	/// 触手扫描碰到的物体. 返回 false 跳过: 远程玩家模型不抓 (由他本人那边判定); 其他物体只由所有者抓
+	/// 正在抓住远程玩家 || 命中实体是远程玩家 -> 跳过 
+	/// 没命中 || 命中本地玩家 || 是所有者 -> 执行 
+	/// 不是所有者  -> 跳过
 	/// </summary>
 	public bool AllowScan(Barnacle_Tongue_Basic tongue, byte index) {
 		if (_heldByRemote.ContainsKey(index)) return false;
@@ -187,8 +199,12 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 		return _net.IsOwnedByMe;
 	}
 
+	/// <summary>
+	/// 本地玩家被新触手抓取时广播
+	/// </summary>
 	public void AfterScan(Barnacle_Tongue_Basic tongue, byte index) {
 		if (State(tongue) != Barnacle_Tongue_Core.TongueState.grabbing) return;
+		// 抓取目标为空 || 抓取目标不是本地玩家 || 不是新触手抓取玩家 -> 返回 等价于 本地玩家被新触手抓取
 		if (Grabbed(tongue) == null || Grabbed(tongue) != ENT_Player.GetPlayer() || !_heldHere.Add(index)) return;
 		Send(Message.Grab, index, MPSteamworks.UserSteamId, null);
 	}
@@ -210,7 +226,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	}
 
 	/// <summary>
-	/// 触手 Update 之后: 被远程玩家抓住的触手画到他身上
+	/// 触手 Update 之后: 抓住远程玩家的触手画到他身上
 	/// </summary>
 	public void AfterUpdate(Barnacle_Tongue_Basic tongue, byte index) {
 		if (!_heldByRemote.TryGetValue(index, out var held)) return;
@@ -231,6 +247,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 
 	/// <summary>
 	/// 所有者的瞄准: 原版只瞄本机玩家, 远程玩家更近时改为瞄他 (不计速度提前量)
+	/// 要不要直接变成prefix替代执行?
 	/// </summary>
 	public void AfterFindTarget(Barnacle_Tongue_Basic tongue) {
 		if (!_net.IsOwnedByMe) return;
@@ -330,7 +347,8 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 				// 本机玩家同时被这根触手抓住: 各自保留自己的 (罕见)
 				if (_heldHere.Contains(index)) return;
 				_heldByRemote[index] = (origin, Time.time);
-				MPMain.LogInfo($"[MP BarnacleTongue] {_barnacle.name}#{index} grabbed {origin}");
+				// 毕竟算异常情况 用Warning比较好在日志查找
+				MPMain.LogWarning($"[MP BarnacleTongue] {_barnacle.name}#{index} grabbed {origin}");
 				break;
 		}
 	}
