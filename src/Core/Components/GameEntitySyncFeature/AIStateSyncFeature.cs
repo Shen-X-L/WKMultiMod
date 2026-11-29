@@ -40,7 +40,7 @@ public class AIStateSyncFeature : ICustomSyncFeature, IInitialSyncFeature {
 		// 只有实体所有者负责广播 AI 状态变化
 		if (_netEntity == null || !_netEntity.IsOwnedByMe)return;
 		EnemySyncModule.Instance.BroadcastCustomFeature(
-			_netEntity.NetworkId, CustomIndex,
+			_netEntity.InstanceId, CustomIndex,
 			writer => writer.Put(_currentStateName),
 			needReply: false
 		);

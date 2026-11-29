@@ -309,7 +309,7 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 		TargetAnimator.SetTrigger(hashId);
 		if (Entity.IsOwnedByMe) {
 			EnemySyncModule.Instance.BroadcastCustomFeature(
-				Entity.NetworkId, CustomIndex,
+				Entity.InstanceId, CustomIndex,
 				writer => {
 					writer.Put((byte)AnimatorCommand.Trigger);
 					writer.Put(hashId);
@@ -325,7 +325,7 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 		TargetAnimator.Play(stateHash, layer, normalizedTime);
 		if (Entity.IsOwnedByMe) {
 			EnemySyncModule.Instance.BroadcastCustomFeature(
-				Entity.NetworkId, CustomIndex,
+				Entity.InstanceId, CustomIndex,
 				writer => {
 					writer.Put((byte)AnimatorCommand.Play);
 					writer.Put(stateHash);

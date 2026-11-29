@@ -219,7 +219,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	private void IdentitySync(IDType targetId, TargetMessage message) {
 		EnemySyncModule.Instance.SendCustomFeature(
-			targetId,Identity.NetworkId,CustomIndex,
+			targetId,Identity.InstanceId, CustomIndex,
 			writer => writer.Put((byte)message),
 			needReply: message == TargetMessage.Acquire
 		);

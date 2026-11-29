@@ -127,7 +127,7 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 	private void SendAttackHit(IDType targetId) {
 		if (_netEntity == null || _phage == null || !_netEntity.IsOwnedByMe) return;
 		EnemySyncModule.Instance.SendCustomFeature(
-			targetId, _netEntity.NetworkId, CustomIndex,
+			targetId, _netEntity.InstanceId, CustomIndex,
 			writer => { writer.Put((byte)PhageMessage.AttackHit); }, needReply: false);
 	}
 
@@ -135,7 +135,7 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		if (_netEntity == null || !_netEntity.IsOwnedByMe) return;
 		// 主机触发眩晕, 向所有客户端广播
 		EnemySyncModule.Instance.BroadcastCustomFeature(
-			_netEntity.NetworkId, CustomIndex,
+			_netEntity.InstanceId, CustomIndex,
 			writer => writer.Put((byte)PhageMessage.Stun),
 			needReply: false
 		);
@@ -145,7 +145,7 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		if (_netEntity == null || !_netEntity.IsOwnedByMe) return;
 		// 主机触发眩晕恢复, 向所有客户端广播
 		EnemySyncModule.Instance.BroadcastCustomFeature(
-			_netEntity.NetworkId, CustomIndex,
+			_netEntity.InstanceId, CustomIndex,
 			writer => writer.Put((byte)PhageMessage.StunRecover),
 			needReply: false
 		);
@@ -164,7 +164,7 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		if (player.HasPerk(_phage.perkAsset.id) && player.GetPerk(_phage.perkAsset.id).stackAmount >= 3) {
 			// 通知 Phage 所有者, 玩家已经进入 Phage 击杀流程	
 			EnemySyncModule.Instance.SendCustomFeature(
-				senderId, _netEntity.NetworkId, CustomIndex,
+				senderId, _netEntity.InstanceId, CustomIndex,
 				writer => { writer.Put((byte)PhageMessage.VictimKillTriggered); }, needReply: false);
 			// 本地玩家进入 Phage 击杀流程, 直接调用原版 OnKillPlayer 方法
 			_onKillPlayer(_phage);

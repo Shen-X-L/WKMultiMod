@@ -110,9 +110,9 @@ public class MPPacketHandlers {
 			// 有远程生物伤害标签 && 有对应ID 
 		} else if (tags.Contains(MPKeys.REMOTE_ENEMY_DAMAGE_TAG)
 					&& tags.FirstOrDefault(t => t.StartsWith("NetEnemyId:", StringComparison.Ordinal)) is string idTag
-					&& ulong.TryParse(idTag.AsSpan(11), out ulong networkId)) {
+					&& int.TryParse(idTag.AsSpan(11), out int instanceId)) {
 			// 存在对应ID生物 && 生物被网络接管 && 本地未死亡
-			if (EnemySyncModule.Instance.enemies.TryGetValue(networkId, out var identity)
+			if (EnemySyncModule.Instance.enemies.TryGetValue(instanceId, out var identity)
 				&& identity.IsNetworkControlled && !identity.Entity.dead) {
 				GetPlayer().Damage(Damageable.DamageInfo.CreateDamageInfo(amount, type, tags, identity.Entity));
 			}
@@ -137,8 +137,8 @@ public class MPPacketHandlers {
 		}
 		// 有远程生物伤害标签 && 有对应ID && 存在对应ID生物 && 生物被网络接管 && 本地未死亡
 		if (source.StartsWith("NetEnemyId:", StringComparison.Ordinal)
-			&& ulong.TryParse(source.AsSpan(11), out ulong networkId)
-			&& EnemySyncModule.Instance.enemies.TryGetValue(networkId, out var identity)
+			&& int.TryParse(source.AsSpan(11), out int instanceId)
+			&& EnemySyncModule.Instance.enemies.TryGetValue(instanceId, out var identity)
 			&& identity.IsNetworkControlled && !identity.Entity.dead) {
 			GetPlayer().AddForce(force, identity.Entity.name);
 			return;
