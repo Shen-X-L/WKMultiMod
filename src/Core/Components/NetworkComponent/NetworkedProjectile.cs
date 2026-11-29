@@ -17,6 +17,32 @@ public enum ProjectileType {
 	Unknown,// 未知子类
 }
 
+/// <summary>
+/// 普通投射物 状态机(实际不存在):
+/// <list type="bullet">
+///   <item>Fly: 飞行, 本地进行物理模拟, 通过信号矫正关键坐标; 每帧通过 ProjectilePhysics 物理更新, 关闭 CollisionCheck 碰撞检测</item>
+///   <item>Hit: 命中后停止, 并在一定时间后销毁</item>
+/// </list>
+/// 钻头 状态机:
+/// <list type="bullet">
+///   <item>Flying: 钻头飞行, 行为类似一般投射物, 手柄留在所有者手部; 每帧通过 ProjectilePhysics 物理更新, NetPro.ScaleTetherTo 将手柄留在手部; 关闭 CollisionCheck 碰撞检测</item>
+///   <item>HasHit: 钻头命中后停止, 手柄留在所有者手部, 所有者在其本地被拉向钻头</item>
+///   <item>Recalling: 钻头距离到极限, NetPro.GrappleUpdate 进行回收钻头, 手柄留在所有者手部</item>
+///   <item>DropHand: 钻头命中后松手, 组件本身更新让手柄向钻头合并, 合并后 latched == true, 切换为 Attached</item>
+///   <item>Attached: 钻头和手柄合并结束</item>
+/// </list>
+/// 矛 状态机:
+/// <list type="bullet">
+///   <item>Flying: 飞行, 本地进行物理模拟, 通过信号矫正关键坐标; 每帧通过 ProjectilePhysics 物理更新, 关闭 CollisionCheck 碰撞检测, 关闭 ReturnUpdate</item>
+///   <item>HasHit: 命中后停止, 设置 hasHitSurface, 所有者进行低频坐标更新</item>
+///   <item>Recalling: 回收, 所有者进行坐标更新</item>
+/// </list>
+/// 剪刀 状态机:
+/// <list type="bullet">
+///   <item>Flying: 飞行, 本地进行物理模拟, 通过信号矫正关键坐标; 每帧通过 ProjectilePhysics 物理更新, 关闭 CollisionCheck 碰撞检测, 关闭 ReturnUpdate</item>
+///   <item>Recalling: 回收, 所有者进行坐标更新</item>
+/// </list>
+/// </summary>
 public enum ProjectileSyncState : byte {
 	Flying,     // 其他: 常规飞行		Grapple: 钻头飞行,手柄停留在手部
 	HasHit,     // Rebar: 命中停止	Grapple: 钻头停留,手柄握在手部
@@ -25,7 +51,7 @@ public enum ProjectileSyncState : byte {
 	DropHand,   // Grapple: 松开手柄,钻头停留,手柄向钻头移动
 }
 
-public struct ProjectileData : INetworkSerializable {
+public struct ProjectileData : INetworkSerializable<ProjectileData> {
 	public int uniqueId;
 	public string prefabName;
 
@@ -52,7 +78,7 @@ public struct ProjectileData : INetworkSerializable {
 		writer.Put(lifetime);
 	}
 
-	public void Deserialize(DataReader reader) {
+	public ProjectileData Deserialize(DataReader reader) {
 		uniqueId = reader.GetInt();
 		prefabName = reader.GetString();
 
@@ -64,6 +90,7 @@ public struct ProjectileData : INetworkSerializable {
 		airResistance = reader.GetFloat();
 		velocityMultiplier = reader.GetFloat();
 		lifetime = reader.GetFloat();
+		return this;
 	}
 
 	/// <summary>
@@ -88,9 +115,18 @@ public struct ProjectileData : INetworkSerializable {
 
 public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 
-	#region[INetworkedObject实现]
+	#region[网络状态属性]
 
+	public NetworkObjectId NetworkId { get; private set; }
+	public IDType OwnerId => NetworkId.OwnerId;
+	public int InstanceId => NetworkId.InstanceId;
+	public NetworkOwnership Ownership => NetworkId.Ownership;
+	public bool HasOwner => Ownership != NetworkOwnership.None;
+	public bool IsOwnedByMe => Ownership == NetworkOwnership.Local;
+	public bool IsOwnedByOther => Ownership == NetworkOwnership.Remote;
 
+	public bool IsStateAuthority => IsOwnedByMe;
+	public bool IsStateReplica => IsOwnedByOther;
 
 	#endregion
 
@@ -102,17 +138,10 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 
 	#region[字段和属性]
 
-	public bool IsRemote { get; private set; }  // 是否是远程对象
-
 	// 引用
 	public Projectile projectile { get; private set; }
 	private ProjectileType projectileType;
 	private RPContainer _container;
-
-	// 身份数据
-	public NetworkObjectId NetworkId { get; private set; }
-	public IDType OwnerId => NetworkId.OwnerId;
-	public int InstanceId => NetworkId.InstanceId;
 
 	public ProjectileSyncState CurrentState { get; private set; } = ProjectileSyncState.Flying;
 
@@ -144,7 +173,7 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 
 	public bool ShouldBroadcastSnapshot {
 		get {
-			if (IsRemote || projectile == null) return false;
+			if (!IsStateAuthority || projectile == null) return false;
 			return projectileType switch {
 				ProjectileType.Rebar => CurrentState != ProjectileSyncState.Flying,
 				ProjectileType.Boomerang => CurrentState == ProjectileSyncState.Recalling,
@@ -159,7 +188,7 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 			if (projectile == null) return false;
 			if ((projectile.transform.position - _lastSyncPosition).sqrMagnitude > SNAPSHOT_POS_EPSILON_SQR) return true;
 			if (Quaternion.Angle(projectile.transform.rotation, _lastSyncRotation) > SNAPSHOT_ROT_EPSILON) return true;
-			if ((Patch_Projectile.velocityField(projectile) - _lastSyncVelocity).sqrMagnitude > SNAPSHOT_VEL_EPSILON_SQR) return true;
+			if ((velocityField(projectile) - _lastSyncVelocity).sqrMagnitude > SNAPSHOT_VEL_EPSILON_SQR) return true;
 			return false;
 		}
 	}
@@ -168,7 +197,7 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 		if (projectile == null) return;
 		_lastSyncPosition = projectile.transform.position;
 		_lastSyncRotation = projectile.transform.rotation;
-		_lastSyncVelocity = Patch_Projectile.velocityField(projectile);
+		_lastSyncVelocity = velocityField(projectile);
 	}
 
 	#endregion
@@ -193,18 +222,11 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 	}
 
 	/// <summary>
-	/// 远程Homing类型进行使用加速度进行 位置 角度 速度插值
 	/// 远程Grapple类型对hookHandleObject进行隐藏 仿照HandItem_Shoot_Grapple进行更新 
-	/// 手部index获取: 
-	///		目前可能要重构? 目前postfix Projectile.Initialize,但HandItem_Shoot没有绑定生成源 
-	///		postfix CreateProjectile可行但是敌人生成投射物不经过该函数
-	/// 手部Transform获取:
-	///		RPManager.Instance.Players.TryGetValue(SendId,out var container)	
-	///		container.GetHand(index)
-	/// 其余类型暂定
+	/// TODO: 变轨投射物类型进行使用加速度进行 位置 角度 速度插值
 	/// </summary>
 	private void Update() {
-		if (!IsRemote) return;
+		if (IsStateAuthority) return;
 		if (projectileType == ProjectileType.Grapple) GrappleUpdate();
 	}
 
@@ -217,7 +239,6 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 	#region[初始化行为]
 
 	public void InitializeLocal() {
-		IsRemote = false;
 		int instanceId = projectile != null ? projectile.gameObject.GetInstanceID() : gameObject.GetInstanceID();
 		NetworkId = new NetworkObjectId(instanceId);
 	}
@@ -227,19 +248,14 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 	}
 
 	public bool InitializeRemote(NetworkObjectId objectId) {
-		IsRemote = true;
 		NetworkId = objectId;
 		RPManager.Instance.Players.TryGetValue(objectId.OwnerId, out _container);
 		switch (projectileType) {
-			case ProjectileType.Rebar:
-				return InitializeRebar();
-			case ProjectileType.Boomerang:
-				return InitializeBoomerang();
-			case ProjectileType.Grapple:
-				// Grapple 由 GrappleInitialize 处理
-				return true;
-			default:
-				return true;
+			case ProjectileType.Rebar: return InitializeRebar();
+			case ProjectileType.Boomerang: return InitializeBoomerang();
+			// Grapple 由 GrappleInitialize 处理
+			case ProjectileType.Grapple: return true;
+			default: return true;
 		}
 	}
 
@@ -247,10 +263,8 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 		if (projectile is not Projectile_ReturnRebar rebar) return false;
 		rebar.recoveryRootObject?.gameObject.SetActive(false);
 		rebar.recoveryPrimeRootObject?.gameObject.SetActive(false);
-		if (rebar.transform.Find("Rebar Handhold")
-			?.TryGetComponent<CL_Handhold>(out var handhold) ?? false) {
+		if (rebar.transform.Find("Rebar Handhold")?.TryGetComponent<CL_Handhold>(out var handhold) ?? false) 
 			handhold.active = true;
-		}
 		return true;
 	}
 
@@ -264,7 +278,7 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 	/// 本地 Owner 切换 投射物 状态
 	/// </summary>
 	public void SetState(ProjectileSyncState state) {
-		if (IsRemote || !IsValidState(state) || CurrentState == state) return;
+		if (!IsStateAuthority || !IsValidState(state) || CurrentState == state) return;
 		CurrentState = state;
 
 		if (projectileType == ProjectileType.Grapple)
@@ -298,7 +312,7 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 	public void ApplyMotionSync(ProjectileSyncState state, uint sequence,
 		Vector3 position, Quaternion rotation, Vector3 velocity
 	) {
-		if (!IsRemote || !IsNewerSequence(sequence)) return;
+		if (!IsStateReplica || !IsNewerSequence(sequence)) return;
 		if (projectile == null) return;
 		// 验证状态
 		if (!IsValidState(state)) return;
@@ -307,14 +321,14 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 		// 通用位置同步
 		projectile.transform.SetPositionAndRotation(position, rotation);
 		projectile.lastPos = position;
-		Patch_Projectile.velocityField(projectile) = velocity;
+		velocityField(projectile) = velocity;
 		// 类型特化
 		switch (projectileType) {
 			case ProjectileType.Rebar:
 				var rebar = (Projectile_ReturnRebar)projectile;
 				bool hasHit = state == ProjectileSyncState.HasHit;
 				Patch_Projectile_ReturnRebar.hasHitSurfaceField(rebar) = hasHit;
-				if (hasHit) Patch_Projectile.velocityField(projectile) = Vector3.zero;
+				if (hasHit) velocityField(projectile) = Vector3.zero;
 				break;
 
 			case ProjectileType.Boomerang:
@@ -362,29 +376,28 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 				// 飞行 绳索始终连接到远程玩家的手部
 				grapple.ScaleTetherTo(_handleObject.position);
 				break;
-
 			case ProjectileSyncState.Recalling:
-				Patch_Projectile.hasHitSurfaceField(grapple) = false;
+				hasHitSurfaceField(grapple) = false;
 				grapple.hitMask = default;
 				// 回拉 朝手部方向移动
 				if (toHand.sqrMagnitude < 1f) {
-					Patch_Projectile.velocityField(grapple) = Vector3.zero;
+					velocityField(grapple) = Vector3.zero;
 					// 已经接近手部, 停止运动, 等待所有者的销毁信号
 					break;
 				}
-				var target = Patch_Projectile.velocityField(grapple);
-				Patch_Projectile.velocityField(grapple) = toHand.normalized * target.magnitude;
+				var target = velocityField(grapple);
+				velocityField(grapple) = toHand.normalized * target.magnitude;
 				// 回拉过程中绳索仍然连接手部
 				grapple.ScaleTetherTo(_handleObject.position);
 				break;
 			case ProjectileSyncState.HasHit:
-				Patch_Projectile.velocityField(grapple) = Vector3.zero;
-				Patch_Projectile.hasHitSurfaceField(grapple) = true;
+				velocityField(grapple) = Vector3.zero;
+				hasHitSurfaceField(grapple) = true;
 				grapple.ScaleTetherTo(_handleObject.position);
 				break;
 			case ProjectileSyncState.DropHand:
-				Patch_Projectile.velocityField(grapple) = Vector3.zero;
-				Patch_Projectile.hasHitSurfaceField(grapple) = true;
+				velocityField(grapple) = Vector3.zero;
+				hasHitSurfaceField(grapple) = true;
 				if (latchedField(grapple)) {
 					transform.localScale = Vector3.one;
 					CurrentState = ProjectileSyncState.Attached;
@@ -405,8 +418,7 @@ public class NetworkedProjectile : MonoBehaviour, INetworkedObject {
 	}
 
 	public void ApplyGrappleState(ProjectileSyncState state) {
-		MPMain.LogDebug("state: " + state.ToString());
-		if (!IsRemote) return;
+		if (!IsStateReplica) return;
 		if (projectile is not Projectile_Grapple grapple) return;
 		CurrentState = state;
 		switch (CurrentState) {

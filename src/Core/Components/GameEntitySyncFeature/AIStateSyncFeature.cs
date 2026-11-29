@@ -40,7 +40,7 @@ public class AIStateSyncFeature : ICustomSyncFeature, IInitialSyncFeature {
 		// 只有实体所有者负责广播 AI 状态变化
 		if (_netEntity == null || !_netEntity.IsOwnedByMe)return;
 		EnemySyncModule.Instance.BroadcastCustomFeature(
-			_netEntity.networkId, CustomIndex,
+			_netEntity.NetworkId, CustomIndex,
 			writer => writer.Put(_currentStateName),
 			needReply: false
 		);
@@ -76,7 +76,7 @@ public class AIStateSyncFeature : ICustomSyncFeature, IInitialSyncFeature {
 
 	public void HandleCustomMessage(ulong senderId,DataReader reader,bool needReply) {
 		// 发送者非所有者 || 玩家是所有者
-		if (senderId != _netEntity.CurrentOwnerId|| _netEntity.IsOwnedByMe) return;
+		if (senderId != _netEntity.OwnerId|| _netEntity.IsOwnedByMe) return;
 		string stateName = reader.GetString();
 		if (string.IsNullOrEmpty(stateName)) return;
 		// 避免重复切换状态

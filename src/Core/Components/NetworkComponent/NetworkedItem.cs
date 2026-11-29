@@ -77,9 +77,14 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 	/// <summary>
 	/// 初始化或刷新网络身份
 	/// </summary>
-	public void SetupIdentity(NetworkObjectId networkId, string prefabKey, ItemType sceneOrDropped, bool isRemote) {
+	public void SetupIdentity(NetworkObjectId networkId, string prefabKey, ItemType sceneOrDropped) {
 		this.NetworkId = networkId;
 		this.prefabKey = prefabKey;
+		this.itemCreateType = sceneOrDropped;
+		CacheComponents();
+	}
+	public void SetupIdentity(NetworkObjectId networkId, ItemType sceneOrDropped) {
+		this.NetworkId = networkId;
 		this.itemCreateType = sceneOrDropped;
 		CacheComponents();
 	}
@@ -140,9 +145,7 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 	/// </summary>
 	public void ApplyRemoteState(Vector3 position, Quaternion rotation, Vector3 velocity) {
 		transform.SetPositionAndRotation(position, rotation);
-
 		if (RigidBody != null && RigidBody.useGravity) RigidBody.linearVelocity = velocity;
-
 		if (!gameObject.activeSelf) gameObject.SetActive(true);
 	}
 
@@ -151,9 +154,9 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 	/// </summary>
 	public void ForceCleanup() {
 		if (!HasOwner) return;
-		// 1. 从背包中擦除对应数据
+		// 从背包中擦除对应数据
 		RemoveFromPlayerInventory();
-		// 2. 处理世界物理实体
+		// 处理世界物理实体
 		gameObject.SetActive(false);
 		Destroy(gameObject);
 	}
@@ -164,7 +167,6 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 	private void RemoveFromPlayerInventory() {
 		var inventory = ENT_Player.GetInventory();
 		if (inventory == null) return;
-
 		// 辅助清理闭包: 检查 Item 对应的物理实体 Identity 并执行销毁标记
 		bool ProcessItem(Item item) {
 			if (item == null) return false;
@@ -177,7 +179,6 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 			}
 			return false;
 		}
-
 		// 1. 手部
 		if (inventory.itemHands != null) {
 			foreach (var handSlot in inventory.itemHands) {
@@ -187,7 +188,6 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 				}
 			}
 		}
-
 		// 2. 快捷口袋 (Pockets)
 		if (inventory.pockets != null) {
 			foreach (var pocket in inventory.pockets) {
@@ -202,7 +202,6 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 				}
 			}
 		}
-
 		// 3. 主背包 (BagItems)
 		if (inventory.bagItems != null) {
 			for (int i = inventory.bagItems.Count - 1; i >= 0; i--) {
@@ -213,7 +212,6 @@ public class NetworkedItem : MonoBehaviour,INetworkedObject {
 				}
 			}
 		}
-
 		// 4. 额外口袋 (ExtraPouches)
 		if (inventory.extraPouches != null) {
 			foreach (var pouch in inventory.extraPouches) {

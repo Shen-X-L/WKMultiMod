@@ -17,7 +17,7 @@ public class MPGameModeManager {
 	public const string CAMPAIGN_GAME_MODE = "Campaign";
 
 	[Serializable]
-	public record class GameModeData : INetworkSerializable {
+	public record class GameModeData : INetworkSerializable<GameModeData> {
 		public string gamemodeName;         // 可能重名
 		public string gameModeObjectName;   // 可能重名
 		public List<string> activeTrinkets; // 包含饰品和绑定的名称列表
@@ -34,13 +34,14 @@ public class MPGameModeManager {
 			writer.Put(seed);
 		}
 
-		public void Deserialize(DataReader reader) {
+		public GameModeData Deserialize(DataReader reader) {
 			this.gamemodeName = reader.GetString();
 			this.gameModeObjectName = reader.GetString();
 			this.activeTrinkets = reader.GetStringList();
 			this.activeSettings = reader.GetStringList();
 			this.needBindSync = reader.GetBool();
 			this.seed = reader.GetNullableInt();
+			return this;
 		}
 	}
 

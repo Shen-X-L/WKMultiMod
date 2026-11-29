@@ -7,12 +7,12 @@ using Vector3 = UnityEngine.Vector3;
 namespace WKMPMod.Data;
 
 [Serializable]
-public struct PlayerData : INetworkSerializable {
+public struct PlayerData : INetworkSerializable<PlayerData> {
 	private const float POSITION_CHANGE_THRESHOLD_SQR = 0.0025f;    // 0.05单位的平方
 	private const float ROTATION_CHANGE_THRESHOLD_DEG = 0.5f;       // 最小旋转角度
 
 	[Serializable]
-	public struct HandData : INetworkSerializable {
+	public struct HandData : INetworkSerializable<HandData> {
 		// 手部Id
 		public byte handType;
 		// 手部交互状态
@@ -73,29 +73,26 @@ public struct PlayerData : INetworkSerializable {
 					break;
 			}
 		}
-		public void Deserialize(DataReader reader) {
+		public HandData Deserialize(DataReader reader) {
 			handType = reader.GetByte();
 			Position = reader.GetVector3();
 			interactState = reader.GetByte();
 			switch (interactState) {
-				case 0: {
+				case 0:
 					handItemUpdate = reader.GetBool();
 					if (handItemUpdate) itemPrefabName = reader.GetString();
 					else itemPrefabName = null;
 					break;
-				}
-				case 2: {
+				case 2:
 					targetId = reader.GetULong();
 					DesiredPosition = reader.GetVector3();
 					break;
-				}
-				case 4: {
+				case 4:
 					targetId = reader.GetULong();
 					break;
-				}
-				default:
-					break;
+				default: break;
 			}
+			return this;
 		}
 
 		public bool IsBeGrabbing(ulong targetPlayerId) {
@@ -112,33 +109,26 @@ public struct PlayerData : INetworkSerializable {
 				left.interactState != right.interactState) {
 				return false;
 			}
-
 			// 2. 使用 sqrMagnitude 比较手部基础位置
-			// 展开计算避免创建 Vector3, 达到零 GC 且速度最快
 			float dx = left.PosX - right.PosX;
 			float dy = left.PosY - right.PosY;
 			float dz = left.PosZ - right.PosZ;
 			if ((dx * dx + dy * dy + dz * dz) >= POSITION_CHANGE_THRESHOLD_SQR) {
 				return false;
 			}
-
 			// 3. 根据状态比较特有数据
 			switch (left.interactState) {
 				case 0:
 					return left.itemPrefabName == right.itemPrefabName;
-
 				case 2:
 					if (left.targetId != right.targetId) return false;
-
 					// 同样使用 sqrMagnitude 比较拖拽点位置
 					float t_dx = left.desiredPosX - right.desiredPosX;
 					float t_dy = left.desiredPosY - right.desiredPosY;
 					float t_dz = left.desiredPosZ - right.desiredPosZ;
 					return (t_dx * t_dx + t_dy * t_dy + t_dz * t_dz) < POSITION_CHANGE_THRESHOLD_SQR;
-
 				case 4:
 					return left.targetId == right.targetId;
-
 				default:
 					return true;
 			}
@@ -179,7 +169,7 @@ public struct PlayerData : INetworkSerializable {
 		writer.Put(IsTeleport);
 	}
 
-	public void Deserialize(DataReader reader) {
+	public PlayerData Deserialize(DataReader reader) {
 		playId = reader.GetULong();
 		TimestampTicks = reader.GetLong();
 		Position = reader.GetVector3();
@@ -189,6 +179,8 @@ public struct PlayerData : INetworkSerializable {
 		reader.GetRef(ref RightHand);
 
 		IsTeleport = reader.GetBool();
+
+		return this;
 	}
 
 	/// <summary>
@@ -208,7 +200,6 @@ public struct PlayerData : INetworkSerializable {
 		float dx = PosX - newData.PosX;
 		float dy = PosY - newData.PosY;
 		float dz = PosZ - newData.PosZ;
-
 		if ((dx * dx + dy * dy + dz * dz) >= POSITION_CHANGE_THRESHOLD_SQR ||
 			!IsRotationSimilar(this.Rotation, newData.Rotation, ROTATION_CHANGE_THRESHOLD_DEG) ||
 			LeftHand != newData.LeftHand ||

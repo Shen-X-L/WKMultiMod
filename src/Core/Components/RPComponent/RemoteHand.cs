@@ -312,37 +312,42 @@ public class RemoteHand : MonoBehaviour {
 			}
 			itemPrefab = itemPrefabTemp;
 		}
-
 		// 构建物品实例
 		var itemObj = GameObject.Instantiate(itemPrefab, transform);
 		var obj = itemObj.gameObject;
-
-		// 移除所有 MeshCollider(镜像后会失效)
+		//// TODO: 电梯软父级区域 暂时禁用
+		//// 移除所有 MeshCollider(镜像后会失效) 
+		//bool needBuildCollider = false;
+		//foreach (var meshCol in obj.GetComponentsInChildren<MeshCollider>(true)) {
+		//	meshCol.enabled = false;
+		//	Destroy(meshCol);
+		//	needBuildCollider = true;
+		//}
+		//// 构建BoxCollider
+		//var meshFilter = obj.GetComponentInChildren<MeshFilter>();
+		//if (needBuildCollider && meshFilter != null) {
+		//	var box = obj.AddComponent<BoxCollider>();
+		//	box.isTrigger = true;
+		//	Bounds meshBounds = meshFilter.sharedMesh.bounds;
+		//	// MeshFilter 就挂在 gameObject 本身节点上
+		//	if (meshFilter.gameObject == obj) {
+		//		box.center = meshBounds.center;
+		//		box.size = meshBounds.size;
+		//	} else {
+		//		// MeshFilter 挂在 gameObject 的子节点上
+		//		Transform childT = meshFilter.transform;
+		//		// 将子节点的本地 center 转换到 parent(gameObject) 的本地空间
+		//		box.center = obj.transform.InverseTransformPoint(childT.TransformPoint(meshBounds.center));
+		//		// 考虑子节点自身的相对 localScale
+		//		box.size = Vector3.Scale(meshBounds.size, childT.localScale);
+		//	}
+		//}
+		// 移除所有 Collider(电梯软父级区域 暂时移除) 
 		bool needBuildCollider = false;
-		foreach (var meshCol in obj.GetComponentsInChildren<MeshCollider>(true)) {
+		foreach (var meshCol in obj.GetComponentsInChildren<Collider>(true)) {
 			meshCol.enabled = false;
 			Destroy(meshCol);
 			needBuildCollider = true;
-		}
-		// 构建BoxCollider
-		var meshFilter = obj.GetComponentInChildren<MeshFilter>();
-		if (needBuildCollider && meshFilter != null) {
-			var box = obj.AddComponent<BoxCollider>();
-			box.isTrigger = true;
-
-			Bounds meshBounds = meshFilter.sharedMesh.bounds;
-			// MeshFilter 就挂在 gameObject 本身节点上
-			if (meshFilter.gameObject == obj) {
-				box.center = meshBounds.center;
-				box.size = meshBounds.size;
-			} else {
-				// MeshFilter 挂在 gameObject 的子节点上
-				Transform childT = meshFilter.transform;
-				// 将子节点的本地 center 转换到 parent(gameObject) 的本地空间
-				box.center = obj.transform.InverseTransformPoint(childT.TransformPoint(meshBounds.center));
-				// 考虑子节点自身的相对 localScale
-				box.size = Vector3.Scale(meshBounds.size, childT.localScale);
-			}
 		}
 		// 删除生物组件 
 		var denizen = obj.GetComponent<Denizen>();

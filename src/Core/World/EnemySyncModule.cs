@@ -5,7 +5,6 @@ using System.Buffers;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using Unity.Entities;
 using Unity.VisualScripting;
 using UnityEngine;
 using WKMPMod.Components;
@@ -22,7 +21,7 @@ namespace WKMPMod.World;
 #region[优化实体订阅者分组]
 
 /// <summary>
-/// 自定义结构体 List<T> 用于作为 Dictionary 的键
+/// 自定义结构体数组包装，用于作为订阅者分组字典的键
 /// </summary>
 public readonly struct GroupKey<T> : IEquatable<GroupKey<T>> where T : struct {
 	private readonly T[] _array;
@@ -52,85 +51,58 @@ public readonly struct GroupKey<T> : IEquatable<GroupKey<T>> where T : struct {
 /// 实体订阅者分组管理器
 /// </summary>
 public class CollectionGroupingManager<K, V> : IDisposable where K : struct, IEquatable<K>, IComparable<K> {
-	// 反转后的字典: Key是订阅者组合(Struct), Value是拥有该组合的EntityId集合
+	// Key是订阅者组合(Struct), Value是拥有该组合的EntityId集合
 	private Dictionary<GroupKey<K>, List<V>> _groupedData;
-
-	// 跟踪记录所有从 ArrayPool 借来的 Key 数组, 防止内存泄漏, 并在 Clear 时统一归还
 	private readonly List<K[]> _rentedArrays = new();
-
-	// HashSet 对象池, 用于复用 Value 中的 HashSet<V>
 	private readonly Stack<List<V>> _listPool = new();
 
-	#region[生命周期 API]
-
-	// 创建 / 初始化
 	public CollectionGroupingManager(int capacity = 32) {
 		_groupedData = new Dictionary<GroupKey<K>, List<V>>(capacity);
 	}
 
-	// 清空对象与内存 复用底层容器 归还数组和 HashSet 到池中
 	public void Clear() {
-		// 归还所有 Value 的 HashSet 到对象池
 		foreach (var kvp in _groupedData) {
 			var set = kvp.Value;
 			set.Clear();
-			if (_listPool.Count < 1024) // 防止池无限膨胀
+			if (_listPool.Count < 1024)
 				_listPool.Push(set);
 		}
 		_groupedData.Clear();
 
-		// 归还 Key 内部借用的临时数组到 ArrayPool
 		foreach (var arr in _rentedArrays)
 			System.Buffers.ArrayPool<K>.Shared.Return(arr);
 		_rentedArrays.Clear();
 	}
 
-	// 清空内存并析构 (Dispose)
 	public void Dispose() {
 		Clear();
 		_groupedData = null;
 		_listPool.Clear();
 	}
 
-	#endregion
-
-	#region[循环记录 API]
-
-	/// <summary>
-	/// 传入实体 ID 及其订阅者集合
-	/// </summary>
 	public void Record(V entityId, HashSet<K> subscribers) {
 		if (subscribers == null || subscribers.Count == 0) return;
 		int count = subscribers.Count;
-		// 从 ArrayPool 借一个临时数组来排序和计算哈希, 避免每次 new 数组产生 GC
 		K[] tempArr = System.Buffers.ArrayPool<K>.Shared.Rent(count);
 		subscribers.CopyTo(tempArr, 0);
-		// 确保顺序无关
 		Array.Sort(tempArr, 0, count);
-		// 计算独立于顺序的哈希码
+
 		int hash = 17;
 		for (int i = 0; i < count; i++) {
 			hash = hash * 31 + tempArr[i].GetHashCode();
 		}
-		// 记录该数组, 因为字典的 Key 持有它, 不能立即归还, 必须等到 Clear()
+
 		_rentedArrays.Add(tempArr);
 		var key = new GroupKey<K>(tempArr, count, hash);
-		// 获取或创建对应的实体 ID 集合
+
 		if (!_groupedData.TryGetValue(key, out var entityIds)) {
-			if (_listPool.Count > 0) entityIds = _listPool.Pop();
-			else entityIds = new List<V>();
+			entityIds = _listPool.Count > 0 ? _listPool.Pop() : new List<V>();
 			_groupedData[key] = entityIds;
 		}
 		entityIds.Add(entityId);
 	}
 
-	#endregion
-
 	#region[迭代器 API]
-
-	/// <summary>
-	/// 提供无额外分配的结构体迭代器
-	/// </summary>
 	public Enumerator GetEnumerator() => new Enumerator(_groupedData.GetEnumerator());
 
 	public struct Enumerator : IEnumerator<KeyValuePair<GroupKey<K>, List<V>>> {
@@ -148,19 +120,11 @@ public class CollectionGroupingManager<K, V> : IDisposable where K : struct, IEq
 	}
 
 	#endregion
-
-	#region[仿Dic API]
-
 	public int Count => _groupedData.Count;
 
-	/// <summary>
-	/// 根据分组 Key 获取对应的实体集合
-	/// </summary>
 	public bool TryGetValue(GroupKey<K> key, out List<V> valueList) {
 		return _groupedData.TryGetValue(key, out valueList);
 	}
-
-	#endregion
 }
 
 #endregion
@@ -168,26 +132,24 @@ public class CollectionGroupingManager<K, V> : IDisposable where K : struct, IEq
 #region[枚举 - 敌人同步操作类型]
 
 /// <summary>
-/// 敌人同步操作类型 (主机权威模型).
-/// SnapshotReset=快照重置, State=状态更新, Remove=移除, DamageRequest=伤害请求.
+/// 敌人同步操作类型 (主机权威分配所有权, 实体所有者分发状态)
 /// </summary>
 public enum EnemySyncAction : byte {
+	OwnerRequest = 1,          // 所有权请求: 客机请求主机分配所有权
+	OwnerResponse = 2,         // 所有权响应: 主机响应/广播实体所有权
+	OwnerAbandon = 3,          // 所有权放弃: 所有者广播放弃所有权
+	SubscriptionRequest = 4,   // 订阅请求: 向所有者请求订阅状态
+	UnsubscriptionRequest = 5, // 退订阅请求: 向所有者取消订阅
+	SnapshotRequest = 6,       // 快照请求: 客机请求主机发送 (生物所有者表 / 生物死亡表)
+	SnapshotChunk = 7,         // 快照分片: 主机发送的快照数据
 
-	OwnerRequest = 1,	// 所有权请求: 客机请求主机分配所有权
-	OwnerResponse = 2,		// 所有权响应: 主机响应/广播实体所有权
-	OwnerAbandon = 3,		// 所有权放弃: 所有者广播放弃所有权, 其他客户端可以请求所有权
-	SubscriptionRequest = 4,	// 订阅请求: 客机向所有者进行订阅请求, 所有者会记录订阅者并广播状态给订阅者
-	UnsubscriptionRequest = 5,	// 取消订阅请求: 客机向所有者进行取消订阅请求, 所有者会移除订阅者并停止广播状态给该订阅者
-	SnapshotRequest = 6,    // 生物同步快照请求: 客机请求主机发送 (生物死亡 生物所有者)
-	SnapshotChunk = 7,		// 生物同步快照响应: 主机发送的 (生物死亡 生物所有者) 记录包
-
-	StateBatch = 10,	// 状态更新包: 实体所有者发送同步位置/旋转/生命值
-	Damage = 11,		// 伤害广播: 客机广播对实体造成伤害
-	Kill = 12,			// 实体死亡: 杀死实体
-	Create = 13,        // 生物创建: 暂时不实现
-	CustomFeature = 14,		// 自定义模块同步消息
-	CustomFeatureReply = 15,    // 自定义模块同步失败消息 (对象不存在/模块不存在)
-	InitialStateBatch = 16,	// 初始状态: 订阅者接受所有者初始化数据
+	StateBatch = 10,           // 状态更新包: 所有者发送变动模块状态
+	Damage = 11,               // 伤害请求: 向所有者转发伤害信息
+	Kill = 12,                 // 死亡广播: 所有者广播生物死亡
+	Create = 13,               // 生物创建: 预留
+	CustomFeature = 14,        // 自定义模块同步消息
+	CustomFeatureReply = 15,   // 自定义模块失败回复
+	InitialStateBatch = 16,    // 初始完整状态包: 所有者向新订阅者发送初始状态
 }
 
 #endregion
@@ -223,11 +185,10 @@ public enum EnemySyncAction : byte {
 ///		-> 无所有者, 进行缓存记录
 
 /// <summary>
-/// Host-authoritative denizen/enemy transform, health and death synchronization.
-/// Existing scene enemies are matched by a stable hierarchy id, so clients do not
-/// need to instantiate enemy prefabs to stay aligned with the host.
-/// 敌人同步管理器 P2P请求并记录 发送坐标变换, 生命值和死亡同步.
-/// 现有场景敌人通过稳定的层级结构 ID 匹配, 因此客户端无需实例化敌人预制体即可与主机保持一致.
+/// 敌人/生物同步管理器:
+/// - 使用路径 Hash32 作为场景共识 ID (存于 NetworkObjectId.InstanceId)
+/// - _entityOwners 只保存当前生效的所有者 (Key = 路径 Hash32, Value = 所有者 ID)
+/// - 实体启用时绑定身份并尝试订阅/接管; 禁用或死亡时注销并放弃所有权/退订阅
 /// 相关网络组件 <see cref="NetworkedGameEntity"/>
 /// </summary>
 public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
@@ -236,25 +197,22 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 	public string ModuleName => "EnemySync";
 
-	/// <summary>
-	/// 是否开启了生物同步
-	/// </summary>
 	public bool IsEnabled { get; set; }
 
 	public void OnResetMap() {
 		ResetState();
 	}
 
-	// 没有联机情况 清空死亡生物记录和死亡生物记录发送协程
-	public void OnLeave() {
-		// 停止残留的异步协程
+	public void OnChangeMap() {
 		_diedEntities.Clear();
-		if (WorldSyncManager.Instance != null)
-			foreach (var coroutine in _snapshotSyncRoutines.Values)
+		if (WorldSyncManager.Instance != null) 
+			foreach (var coroutine in _snapshotSyncRoutines.Values) 
 				if (coroutine != null) WorldSyncManager.Instance.StopCoroutine(coroutine);
 		_snapshotSyncRoutines.Clear();
 		ResetState();
 	}
+
+	public void OnLeave() => OnChangeMap();
 
 	public void OnEnd() => OnLeave();
 
@@ -264,78 +222,54 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 	#region[	新玩家记录同步]
 
-	/// <summary>
-	/// 已经死亡或移除的生物,用于同步给新加入的玩家 string储存死亡方式
-	/// </summary>
-	private readonly Dictionary<ulong, string> _diedEntities = new();
+	// 稳定层级路径 Hash32 -> 死亡方式 (跨关卡/跨客户端匹配场景预置实体)
+	private readonly Dictionary<int, string> _diedEntities = new();
 
-	/// <summary>
-	/// 实体所有者
-	/// </summary>
-	private readonly Dictionary<ulong, IDType> _entityOwners = new();
+	// 稳定层级路径 Hash32 -> 实体当前生效所有者 (仅存当前生效所有者, 用于快照同步)
+	private readonly Dictionary<int, IDType> _entityOwners = new();
 
-	/// <summary>
-	/// 每个客户端对应的快照发送协程. Key=客户端SteamId, Value=协程引用.
-	/// </summary>
+	// 快照发送协程 (Key = 客户端 ID)
 	private readonly Dictionary<IDType, Coroutine> _snapshotSyncRoutines = new();
-	private const int ChunkItemsPerFrame = 20; // 每帧补发死亡记录数量上限
+	private const int ChunkItemsPerFrame = 20;
 
 	#endregion
 
 	#region[	同步时数据]
 
-	/// <summary>
-	/// 有所有权的实体和订阅者列表
-	/// </summary>
-	private readonly Dictionary<ulong, HashSet<IDType>> _entitySubscribers = new();
+	// 当前本机拥有所有权的实体订阅者列表 (Key = 路径 Hash32, Value = 订阅者 ID 集合)
+	private readonly Dictionary<int, HashSet<IDType>> _entitySubscribers = new();
 
-	/// <summary>
-	/// 所有已注册的敌人字典. Key=NetworkId, Value=NetworkedEnemy 组件.
-	/// </summary>
-	public readonly Dictionary<ulong, NetworkedGameEntity> enemies = new();
+	// 所有已注册的敌人字典 (Key = 路径 Hash32, Value = NetworkedGameEntity)
+	public readonly Dictionary<int, NetworkedGameEntity> enemies = new();
 
-	/// <summary>
-	/// 按实例ID索引的敌人字典, 用于快速查找场景中已存在的敌人.
-	/// </summary>
+	// 按 Unity GameObject.GetInstanceID() 索引的字典
 	private readonly Dictionary<int, NetworkedGameEntity> _byInstanceId = new();
 
-	/// <summary>
-	/// 记录暂未确认所有权的待处理订阅 (Key: networkId, Value: 客户端SteamId集合)
-	/// </summary>
-	private readonly Dictionary<ulong, List<IDType>> _pendingSubscriptions = new();
+	// 还在申请/确认所有权时的待处理订阅 (Key = 路径 Hash32, Value = 请求订阅的玩家 ID 列表)
+	private readonly Dictionary<int, List<IDType>> _pendingSubscriptions = new();
 
-	/// <summary>
-	/// 是否正在应用远程状态. 用于防止应用远程数据时再次触发本地广播造成循环.
-	/// </summary>
 	public bool ApplyingRemoteState { get; private set; }
 
 	#endregion
 
 	#region[	分帧更新控制]
 
-	private float _syncInterval = 0.20f;  // 状态同步间隔 (秒 约5Hz)
-	private int _maxScanPerFrame = 50;    // 单帧最多扫描/检查的敌人数量 (扫描上限)
-	private int _maxSyncPerFrame = 20;    // 单帧最多打包发送的敌人数量 (发送上限)
+	private float _syncInterval = 0.20f;
+	private int _maxScanPerFrame = 50;
+	private int _maxSyncPerFrame = 20;
 	private float _timer = 0f;
-	// 扫描控制字段
 	private bool _isScanning = false;
 	private int _scanIndex = 0;
-	// 发送控制字段
 	private bool _isSweeping = false;
-	private int _groupIndex = 0;              // 当前发送到第几个 GroupKey
-	private int _entityIndexWithinGroup = 0;  // 当前 GroupKey 内部发送到了第几个实体
+	private int _groupIndex = 0;
+	private int _entityIndexWithinGroup = 0;
 
-	// 缓存与队列
 	private readonly List<NetworkedGameEntity> _batchBuffer;
-	private readonly List<ulong> _localKeysCache = new List<ulong>();
-	private readonly List<NetworkedGameEntity> _pendingAbandonList = new();// 放弃队列
-	// 更新广播订阅者分组器
+	private readonly List<int> _localKeysCache = new();
+	private readonly List<NetworkedGameEntity> _pendingAbandonList = new();
 	private readonly CollectionGroupingManager<IDType, NetworkedGameEntity> _groupManager = new();
 	private readonly List<GroupKey<IDType>> _activeGroupKeys = new();
-
-	// 补杀列表
-	private readonly List<(GameEntity entity,string diedType)> _pendingKills = new();
-
+	private readonly List<(GameEntity entity, string diedType)> _pendingKills = new();
 
 	private void ResetSweepState() {
 		_timer = 0f;
@@ -354,11 +288,9 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 	#endregion
 
-	#region[高频率短激活关闭合并消除]
+	#region[	高频率短激活关闭合并消除]
 
-	// 激活/关闭缓存
 	private readonly Dictionary<NetworkedGameEntity, bool> _pendingEntityChanges = new();
-	// 冲刷帧
 	private byte _cleanupCountdown;
 
 	#endregion
@@ -368,7 +300,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	#region[生命周期函数]
 
 	private EnemySyncModule() {
-		// 重置标志位与配置
 		IsEnabled = MPConfig.EnemySync;
 		float freq = MPConfig.EnemySendFrequency > 0 ? MPConfig.EnemySendFrequency : 5f;
 		_syncInterval = Mathf.Max(0.016f, 1f / freq);
@@ -378,20 +309,17 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		EventBusNet.OnLobbyMemberLeave += HandleOwnerLeave;
 	}
 
-	/// <summary>
-	/// 场景重置
-	/// </summary>
 	public void ResetState() {
-		// 重置分帧打包状态机
 		ResetSweepState();
-		// 清空已同步生物字典
 		enemies.Clear();
 		_entitySubscribers.Clear();
+		_pendingSubscriptions.Clear();
+		_entityOwners.Clear();
 		_byInstanceId.Clear();
 		_pendingEntityChanges.Clear();
 		ApplyingRemoteState = false;
 		// 广播所有权放弃
-		BroadcastOwnerAbandon(networkIds: Array.Empty<ulong>(), abandonAll: true);
+		BroadcastOwnerAbandon(Array.Empty<int>(), abandonAll: true);
 	}
 
 	#endregion
@@ -399,50 +327,44 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	#region[Hook 事件接入 接口]
 
 	/// <summary>
-	/// 实体启用时的增量回调 (由 Harmony Patch 调用)
+	/// 实体启用时的增量回调: 绑定身份并进入待合并的启用队列
 	/// </summary>
 	public void OnEntityEnabled(GameEntity entity) {
 		if (entity == null || !MPCore.IsReady || !IsEnabled) return;
 		if (!IsSyncableEnemy(entity)) return;
-		int instanceId = entity.gameObject.GetInstanceID();
 		// 主机与客机均在实体启用时直接建立身份绑定
 		var identity = EnsureIdentity(entity);
-		// 请求主机分配所有权/订阅状态
-		// 因为游戏加载期会导致大量的GameEntity快速激活/关闭 使用缓存进行成对消除
-		if (identity != null) TogglePendingEntityChange(identity, true);
+		if (identity != null && identity.NetworkId.InstanceId != 0)
+			TogglePendingEntityChange(identity, true);
 	}
 
 	/// <summary>
-	/// 实体禁用/销毁时的增量回调 (由 Harmony Patch 调用)
+	/// 实体禁用/销毁时的增量回调: 注销本地记录并进入待合并的禁用队列
 	/// </summary>
 	public void OnEntityDisabled(GameEntity entity) {
 		if (entity == null || !MPCore.IsReady || !IsEnabled) return;
-		int instanceId = entity.gameObject.GetInstanceID();
-		if (_byInstanceId.TryGetValue(instanceId, out var identity)) {
+		int unityInstanceId = entity.gameObject.GetInstanceID();
+		if (_byInstanceId.TryGetValue(unityInstanceId, out var identity)) {
 			RemoveEnemyRecord(identity);
-			// 进行所有权放弃/退订阅
-			// 因为游戏加载期会导致大量的GameEntity快速激活/关闭 使用缓存进行成对消除
-			TogglePendingEntityChange(identity,false);
+			TogglePendingEntityChange(identity, false);
 		}
 	}
 
 	/// <summary>
-	/// 生物死亡时主机额外记录
+	/// 生物死亡回调: 所有者记录死亡方式并广播, 随后清理记录与所有权/订阅
 	/// </summary>
 	public void OnEntityKill(GameEntity entity, string type) {
 		if (entity == null) return;
-		// 存在组件, 进行记录并广播
-		if (entity.TryGetComponent<NetworkedGameEntity>(out var identity)
-			&& !_diedEntities.ContainsKey(identity.networkId) && identity.IsOwnedByMe) {
-			// 进行额外记录并广播
-			_diedEntities[identity.networkId] = type;
-			BroadcastKill(identity, type);
-		}
-		// 消除生物记录
-		int instanceId = entity.gameObject.GetInstanceID();
-		if (_byInstanceId.TryGetValue(instanceId, out var existingIdentity)) {
-			RemoveEnemyRecord(existingIdentity);
-			AbandonOwnerOrUnsubscribe(existingIdentity);
+
+		int unityInstanceId = entity.gameObject.GetInstanceID();
+		if (_byInstanceId.TryGetValue(unityInstanceId, out var identity) && identity != null) {
+			int sceneId = identity.NetworkId.InstanceId;
+			if (sceneId != 0 && identity.IsOwnedByMe && !_diedEntities.ContainsKey(sceneId)) {
+				_diedEntities[sceneId] = type;
+				BroadcastKill(identity, type);
+			}
+			RemoveEnemyRecord(identity);
+			AbandonOwnerOrUnsubscribe(identity);
 		}
 	}
 
@@ -450,12 +372,9 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 缓存生物激活-关闭, 并合并消除快速的激活-关闭对
 	/// </summary>
 	private void TogglePendingEntityChange(NetworkedGameEntity identity, bool isEnable) {
-		if (identity == null || identity.networkId == 0)return;
-		//MPMain.LogDebug(identity.Debug());
+		if (identity == null || identity.NetworkId.InstanceId == 0) return;
 		if (_pendingEntityChanges.TryGetValue(identity, out var pendingState)) {
-			// 同方向重复事件: 不改变队列状态
 			if (pendingState == isEnable) return;
-			// 相反方向事件: 抵消之前的变更
 			_pendingEntityChanges.Remove(identity);
 			return;
 		}
@@ -536,7 +455,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			_cleanupCountdown = 5;
 			return;
 		}
-		if (_cleanupCountdown > 0) { 
+		if (_cleanupCountdown > 0) {
 			--_cleanupCountdown;
 			return;
 		}
@@ -545,51 +464,40 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		FlushEntityChanges();
 	}
 
-	/// <summary>
-	/// 由 WorldSyncManager 每帧在 LateUpdate 调用
-	/// </summary>
 	public void SyncUpdate(float deltaTime) {
 		if (!MPCore.CanSync || !IsEnabled) {
 			ResetSweepState();
 			return;
 		}
 
-		if (_pendingKills.Count > 0) { 
-			foreach(var (entity,type) in _pendingKills)
+		if (_pendingKills.Count > 0) {
+			foreach (var (entity, type) in _pendingKills) 
 				if (entity != null && !entity.dead) entity.Kill(type);
 			_pendingKills.Clear();
 		}
-
 		// 1. 空闲阶段: 累加定时器, 等待下一个同步周期到来
 		if (!_isScanning && !_isSweeping) {
 			_timer += deltaTime;
 			if (_timer >= _syncInterval) {
-				_timer = Mathf.Max(0f, _timer - _syncInterval); // 保留余数保证计时精准
-				StartNewScanCycle();                            // 触发新一轮扫描
+				_timer = Mathf.Max(0f, _timer - _syncInterval);
+				StartNewScanCycle();
 			}
 		}
-
 		// 2. 分帧扫描阶段: 每帧最多检查 _maxScanPerFrame 个敌人
 		if (_isScanning) StepScan();
-
 		// 进行可能的残留对象清理
 		FlushAbandonBuffer();
-
 		// 3. 分帧发送阶段: 扫描完成后, 分帧将数据冲刷给客户端
 		if (_isSweeping) FlushNextBatch();
 	}
 
-	/// <summary>
-	/// 开启新一轮同步, 拍照缓存当前所有敌人的 Key
-	/// </summary>
 	private void StartNewScanCycle() {
 		_scanIndex = 0;
 		_localKeysCache.Clear();
 		_groupManager.Clear();
 
-		_localKeysCache.AddRange(_entitySubscribers.Where(kvp => kvp.Value != null).Select(kvp => kvp.Key));
-
-		// 如果当前有生物存在, 启动分帧扫描
+		foreach (var kvp in _entitySubscribers) 
+			if (kvp.Value != null && kvp.Value.Count > 0) _localKeysCache.Add(kvp.Key);
 		if (_localKeysCache.Count > 0) _isScanning = true;
 	}
 
@@ -599,39 +507,32 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	private void StepScan() {
 		int scannedThisFrame = 0;
 
-		// 逐个检查, 检查数量达到上限 50 或 遍历完列表 时停下
 		while (_scanIndex < _localKeysCache.Count && scannedThisFrame < _maxScanPerFrame) {
-			ulong networkId = _localKeysCache[_scanIndex];
+			int sceneId = _localKeysCache[_scanIndex];
 			_scanIndex++;
-			scannedThisFrame++; // 只要检查了一个敌人, 计数器就 +1
+			scannedThisFrame++;
 
-			// 防止因其他逻辑提前从字典中删除了 key
-			if (!enemies.TryGetValue(networkId, out var identity)) continue;
+			if (!enemies.TryGetValue(sceneId, out var identity)) continue;
 			if (identity == null) {
-				enemies.Remove(networkId);
+				enemies.Remove(sceneId);
 				continue;
 			}
-			// 移除检测
+
 			if (identity.IsRemoved()) {
 				RemoveEnemyRecord(identity);
 				_pendingAbandonList.Add(identity);
-				continue;
-			}
-			// 有变动 && 有监听者
-			else if (identity.HasMeaningfulChange && _entitySubscribers.TryGetValue(identity.networkId, out var subs))
+			} else if (identity.HasMeaningfulChange && _entitySubscribers.TryGetValue(sceneId, out var subs)) {
 				_groupManager.Record(identity, subs);
+			}
 		}
 
-		// 检查是否已扫描完全部敌人
 		if (_scanIndex >= _localKeysCache.Count) {
 			_isScanning = false;
-			_localKeysCache.Clear(); // 释放缓存引用
+			_localKeysCache.Clear();
 
-			// 如果有需要同步的敌人, 进入发送冲刷阶段
 			_activeGroupKeys.Clear();
-			foreach (var kvp in _groupManager)
-				if (kvp.Value != null && kvp.Value.Count > 0)
-					_activeGroupKeys.Add(kvp.Key);
+			foreach (var kvp in _groupManager) 
+				if (kvp.Value != null && kvp.Value.Count > 0) _activeGroupKeys.Add(kvp.Key);
 
 			if (_activeGroupKeys.Count > 0) {
 				_isSweeping = true;
@@ -646,7 +547,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void FlushAbandonBuffer() {
 		if (_pendingAbandonList.Count > 0) {
-			MPMain.LogError("FlushAbandonBuffer");
 			AbandonOwnerOrUnsubscribe(_pendingAbandonList);
 		}
 		_pendingAbandonList.Clear();
@@ -664,7 +564,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			if (isEnable) enabledList.Add(identity);
 			else disabledList.Add(identity);
 		}
-		// 清空本次队列
 		_pendingEntityChanges.Clear();
 		if (enabledList.Count > 0) RequestOwnerOrSubscription(enabledList);
 		if (disabledList.Count > 0) AbandonOwnerOrUnsubscribe(disabledList);
@@ -681,7 +580,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		while (_groupIndex < _activeGroupKeys.Count) {
 			var currentGroupKey = _activeGroupKeys[_groupIndex];
 			if (!_groupManager.TryGetValue(currentGroupKey, out var entityList) || entityList == null || entityList.Count == 0) {
-				// 如果组为空或已经处理完, 直接跳到下一组
 				_groupIndex++;
 				_entityIndexWithinGroup = 0;
 				continue;
@@ -717,7 +615,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 					if (identity != null && identity.gameObject != null && identity.gameObject.activeInHierarchy)
 						_batchBuffer.Add(identity);
 				}
-				// 发送截取的部分数据
 				if (_batchBuffer.Count > 0) BroadcastStateBatch(currentGroupKey, _batchBuffer);
 				// 游标停留在当前组的未发送位置, 下一帧继续发送当前组
 				_entityIndexWithinGroup = targetIndex;
@@ -727,7 +624,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			}
 		}
 
-		// 如果所有组都已经全部发送完毕, 关闭冲刷, 等待下一个 _syncInterval 触发
 		if (_groupIndex >= _activeGroupKeys.Count) {
 			_isSweeping = false;
 			_activeGroupKeys.Clear();
@@ -742,7 +638,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleSnapshotChunk"/>
 	/// </summary>
 	private IEnumerator SendSnapshotRoutine(IDType clientId) {
-		var ownerList = new List<KeyValuePair<ulong, IDType>>(_entityOwners);
+		var ownerList = new List<KeyValuePair<int, IDType>>(_entityOwners);
 		int ownerTotal = ownerList.Count;
 		int ownerIndex = 0;
 
@@ -751,7 +647,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			var writer = GetWriter(MPSteamworks.UserSteamId, clientId, PacketType.EnemySync);
 
 			writer.Put((byte)EnemySyncAction.SnapshotChunk);
-			writer.Put((byte)(0)); // 标记类型: 0 = 所有权映射
+			writer.Put((byte)0); // 标记类型: 0 = 发送生效所有者映射 (sceneId -> ownerId)
 			writer.Put(countToSend);
 
 			for (int i = 0; i < countToSend; i++) {
@@ -765,7 +661,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			yield return null;
 		}
 
-		var diedList = new List<KeyValuePair<ulong, string>>(_diedEntities);
+		var diedList = new List<KeyValuePair<int, string>>(_diedEntities);
 		int diedTotal = diedList.Count;
 		int diedIndex = 0;
 
@@ -774,7 +670,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			var writer = GetWriter(MPSteamworks.UserSteamId, clientId, PacketType.EnemySync);
 
 			writer.Put((byte)EnemySyncAction.SnapshotChunk);
-			writer.Put((byte)(1)); // 标记类型: 1 = 死亡记录
+			writer.Put((byte)1); // 标记类型: 1 = 发送死亡记录 (sceneId -> diedType)
 			writer.Put(countToSend);
 
 			for (int i = 0; i < countToSend; i++) {
@@ -798,21 +694,24 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	private NetworkedGameEntity EnsureIdentity(GameEntity entity) {
 		var syncRoot = entity.transform;
 		if (syncRoot == null) return null;
-		// 按实例ID缓存查找
-		int instanceId = entity.gameObject.GetInstanceID();
-		if (_byInstanceId.TryGetValue(instanceId, out var existing) && existing != null) return existing;
-		// 获取或添加 NetworkedEnemy 组件
-		var identity = syncRoot.GetComponent<NetworkedGameEntity>() ?? syncRoot.AddComponent<NetworkedGameEntity>();
-		// 构建稳定的 NetworkId
-		if (identity.networkId == 0) {
-			ulong networkId = BuildStableNetworkId(syncRoot);
-			// 存在重复ID生物 线性偏移hash
-			while (enemies.ContainsKey(networkId)) networkId++;
-			identity.Initialize(networkId);
-			MPMain.LogDebug($"hash: {networkId}");
+
+		int unityInstanceId = entity.gameObject.GetInstanceID();
+		if (_byInstanceId.TryGetValue(unityInstanceId, out var existing) && existing != null) {
+			existing.InitializeFeatures();
+			return existing;
 		}
-		// 该生物已经被记录 杀死该生物
-		if (_diedEntities.TryGetValue(identity.networkId, out var diedType)) {
+
+		var identity = syncRoot.GetComponent<NetworkedGameEntity>() ?? syncRoot.AddComponent<NetworkedGameEntity>();
+		identity.InitializeFeatures();
+
+		int sceneId = BuildSceneId(syncRoot);
+		// 存在重复ID生物 线性偏移hash
+		while (enemies.ContainsKey(sceneId)) sceneId++;
+		// 设置当前所有者
+		IDType ownerId = _entityOwners.GetValueOrDefault(sceneId,(IDType)0);
+		identity.SetNetworkId(new NetworkObjectId(ownerId, sceneId));
+
+		if (_diedEntities.TryGetValue(sceneId, out var diedType)) {
 			entity.health = 0f;
 			// 这里在 OnEnable 中, 生物的 Start 还没执行 (clipHandler 等未初始化), 立即 Kill 会在
 			// 重写的 Kill 中抛 NullReferenceException (如 DEN_Gasbag / DEN_Barnacle), 死亡没有执行完, 生物留在场上.
@@ -821,13 +720,9 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			_pendingKills.Add((entity, string.IsNullOrEmpty(diedType) ? "diedSync" : diedType));
 			return identity;
 		}
-		// 如果有所有者记录, 则设置当前所有者
-		if (_entityOwners.TryGetValue(identity.networkId, out var ownerId)) {
-			identity.CurrentOwnerId = ownerId;
-		}
-		// 注册到字典
-		_byInstanceId[identity.gameObject.GetInstanceID()] = identity;
-		enemies[identity.networkId] = identity;
+
+		enemies[sceneId] = identity;
+		_byInstanceId[unityInstanceId] = identity;
 		return identity;
 	}
 
@@ -836,8 +731,10 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void RemoveEnemyRecord(NetworkedGameEntity identity) {
 		if (identity == null) return;
-		if (identity.networkId != 0) enemies.Remove(identity.networkId);
-		_byInstanceId.Remove(identity.gameObject.GetInstanceID());
+		int sceneId = identity.NetworkId.InstanceId;
+		if (sceneId != 0) enemies.Remove(sceneId);
+		if (identity.gameObject != null)
+			_byInstanceId.Remove(identity.gameObject.GetInstanceID());
 	}
 
 	/// <summary>
@@ -845,10 +742,12 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 战役模式使用 BuildNamePath(不会出现重复关卡,不需要排序)
 	/// 其他模式使用 BuildFullPath(可能出现重复关卡,需要对象间排序)
 	/// </summary>
-	private ulong BuildStableNetworkId(Transform transform) {
-		string path = MPGameModeManager.IsCampaignMode ? MPUtil.BuildNamePath(transform) : MPUtil.BuildFullPath(transform);
-		MPMain.LogDebug($"NetworkId: {path}");
-		return MPUtil.Hash64(path);
+	private int BuildSceneId(Transform transform) {
+		string path = MPGameModeManager.IsCampaignMode
+			? MPUtil.BuildNamePath(transform)
+			: MPUtil.BuildFullPath(transform);
+		int hash = unchecked((int)MPUtil.Hash32(path));
+		return hash == 0 ? 1 : hash;
 	}
 
 	#endregion
@@ -862,36 +761,32 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 所有者 ID 无效 || 实体网络 ID 无效 || 本机成为所有者但实体 ID 无效,则返回 false<br/>
 	/// 其他情况下返回 true
 	/// </returns>
-	private bool SetEntityOwner(ulong networkId, IDType newOwnerId) {
-		if (networkId == 0 || newOwnerId == 0) return false;
+	private bool SetEntityOwner(int sceneId, IDType newOwnerId) {
+		if (sceneId == 0 || newOwnerId == 0) return false;
 		// 是否为所有者
 		bool isLocalOwner = newOwnerId == MPSteamworks.UserSteamId;
-		// 记录所有者
-		_entityOwners[networkId] = newOwnerId;
-		// 没有对应实体
-		if (!enemies.TryGetValue(networkId, out var identity) || identity == null) {
-			// 是所有者 返回错误并要求调用方放弃所有权
-			if (isLocalOwner) return false;
-			return true;
+		_entityOwners[sceneId] = newOwnerId;
+		// 没有对应实体 是所有者 返回错误并要求调用函数放弃所有权
+		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null) {
+			return !isLocalOwner;
 		}
-		// 设置新所有者
-		identity.CurrentOwnerId = newOwnerId;
+
+		identity.SetOwner(newOwnerId);
+
 		if (isLocalOwner) {
 			// 本机成为所有者, 确保订阅者列表存在
-			if (!_entitySubscribers.TryGetValue(networkId, out var subscribers)) {
+			if (!_entitySubscribers.TryGetValue(sceneId, out var subscribers)) {
 				subscribers = new HashSet<IDType>();
-				_entitySubscribers[networkId] = subscribers;
+				_entitySubscribers[sceneId] = subscribers;
 			}
-			// 将缓存写入
-			if (_pendingSubscriptions.TryGetValue(networkId, out var pendingSet)) {
+			if (_pendingSubscriptions.TryGetValue(sceneId, out var pendingSet)) {
 				subscribers.AddRange(pendingSet);
-				_pendingSubscriptions.Remove(networkId); // 清空暂存
-				MPMain.LogTest($"[EnemySync] SetEntityOwner. Processed buffered subscriptions for entity {networkId}.");
+				_pendingSubscriptions.Remove(sceneId);
 				BroadcastInitialStateBatch(pendingSet, new List<NetworkedGameEntity> { identity });
 			}
 		} else {
 			// 本机不再是所有者, 清除本机维护的订阅者列表
-			_entitySubscribers.Remove(networkId);
+			_entitySubscribers.Remove(sceneId);
 		}
 		return true;
 	}
@@ -899,19 +794,19 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// <summary>
 	/// 其他客机接收实体所有者放弃所有权信息
 	/// </summary>
-	public void ClearEntityOwner(IReadOnlyList<ulong> networkIds) {
-		if (networkIds == null || networkIds.Count == 0) return;
+	public void ClearEntityOwner(IReadOnlyList<int> sceneIds) {
+		if (sceneIds == null || sceneIds.Count == 0) return;
 		// 重新申请/订阅实体
-		var identities = RentList<NetworkedGameEntity>(networkIds.Count);
-		foreach (var id in networkIds) {
-			_entityOwners.Remove(id);
-			if (enemies.TryGetValue(id, out var identity) && identity != null) {
-				identity.CurrentOwnerId = 0;
+		var identities = RentList<NetworkedGameEntity>(sceneIds.Count);
+		foreach (int sceneId in sceneIds) {
+			_entityOwners.Remove(sceneId);
+			if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
+				identity.SetOwner(0);
 				identities.Add(identity);
 			}
 		}
+
 		if (identities.Count > 0) RequestOwnerOrSubscription(identities);
-		// 归还内存
 		ReturnList(identities);
 	}
 
@@ -920,21 +815,21 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	public void AbandonOwnership(IReadOnlyList<NetworkedGameEntity> identities) {
 		if (identities == null) return;
-		// 所有者放弃实体
-		var abandonedIds = RentList<ulong>();
+
+		var abandonedIds = RentList<int>();
 		foreach (var identity in identities) {
 			if (identity != null && identity.IsOwnedByMe) {
-				identity.CurrentOwnerId = 0;
-				abandonedIds.Add(identity.networkId);
-				_entityOwners.Remove(identity.networkId);
-				_entitySubscribers.Remove(identity.networkId);
-				_pendingSubscriptions.Remove(identity.networkId);
+				int sceneId = identity.NetworkId.InstanceId;
+				if (sceneId == 0) continue;
+				abandonedIds.Add(sceneId);
+				_entityOwners.Remove(sceneId);
+				_entitySubscribers.Remove(sceneId);
+				_pendingSubscriptions.Remove(sceneId);
+				identity.SetOwner(0);
 			}
 		}
-		if (abandonedIds.Count > 0) {
-			BroadcastOwnerAbandon(abandonedIds);
-		}
-		// 归还内存
+
+		if (abandonedIds.Count > 0) BroadcastOwnerAbandon(abandonedIds);
 		ReturnList(abandonedIds);
 	}
 
@@ -942,54 +837,59 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 请求所有权或向所有者请求订阅
 	/// </summary>
 	public void RequestOwnerOrSubscription(NetworkedGameEntity identity) {
-		if (!IsEnabled || identity == null || identity.networkId == 0 || identity.IsOwnedByMe) return;
+		if (!IsEnabled || identity == null || identity.NetworkId.InstanceId == 0 || identity.IsOwnedByMe) return;
 		// 有所有者 && 所有者在成员列表中, 客机向所有者请求订阅状态
-		if (identity.HasOwner && MPSteamworks.ContainsMemberID(identity.CurrentOwnerId)) {
-			SendSubscriptionRequest(new[] { identity.networkId }, identity.CurrentOwnerId);
+		int sceneId = identity.NetworkId.InstanceId;
+		if (_entityOwners.TryGetValue(sceneId, out var ownerId) && ownerId != 0 && MPSteamworks.ContainsMemberID(ownerId)) {
+			identity.SetOwner(ownerId);
+			SendSubscriptionRequest(new[] { sceneId }, ownerId);
 			return;
 		}
+		_entityOwners.Remove(sceneId);
+		identity.SetOwner(0);
 		// 没有所有者 || 所有者不在成员列表中 分配所有权
 		if (MPSteamworks.IsHost) {
-			// 主机优先自行分配所有权给自己
-			SetEntityOwner(identity.networkId, MPSteamworks.UserSteamId);
-			BroadcastOwnerResponse(new[] { identity.networkId }, MPSteamworks.UserSteamId);
-			return;
+			SetEntityOwner(sceneId, MPSteamworks.UserSteamId);
+			BroadcastOwnerResponse(new[] { sceneId }, MPSteamworks.UserSteamId);
 		} else {
-			identity.CurrentOwnerId = 0;
-			// 客机向主机请求分配所有权
-			SendOwnerRequest(new[] { identity.networkId });
-			return;
+			SendOwnerRequest(new[] { sceneId });
 		}
 	}
+
 	public void RequestOwnerOrSubscription(IReadOnlyList<NetworkedGameEntity> identities) {
 		if (!IsEnabled || identities == null || identities.Count == 0) return;
-		// 请求所有权
-		var ownerRequests = RentList<ulong>();
-		// 主机自行分配所有权
-		var localClaims = RentList<ulong>();
-		// 目标订阅
-		var subscriptionsByOwner = RentDictionary<IDType, List<ulong>>();
+
+		var ownerRequests = RentList<int>();        // 所有权请求列表
+		var localClaims = RentList<int>();			// 主机自行分配所有权
+		var subscriptionsByOwner = RentDictionary<IDType, List<int>>();     // 订阅请求列表
+
 		foreach (var identity in identities) {
-			if (identity == null || identity.networkId == 0 || identity.IsOwnedByMe) continue;
-			if (identity.HasOwner && MPSteamworks.ContainsMemberID(identity.CurrentOwnerId)) {
+			if (identity == null || identity.NetworkId.InstanceId == 0 || identity.IsOwnedByMe) continue;
+
+			int sceneId = identity.NetworkId.InstanceId;
+			if (_entityOwners.TryGetValue(sceneId, out var ownerId) && ownerId != 0 && MPSteamworks.ContainsMemberID(ownerId)) {
 				// 有所有者 && 所有者在成员列表中, 客机向所有者请求订阅状态
-				if (!subscriptionsByOwner.TryGetValue(identity.CurrentOwnerId, out var ids))
-					subscriptionsByOwner[identity.CurrentOwnerId] = ids = RentList<ulong>();
-				ids.Add(identity.networkId);
-			} else if (MPSteamworks.IsHost) {
-				// 没有所有者 || 所有者不在成员列表中 && 是主机 -> 主机优先自行分配所有权给自己
-				if (SetEntityOwner(identity.networkId, MPSteamworks.UserSteamId))
-					localClaims.Add(identity.networkId);
+				identity.SetOwner(ownerId);
+				if (!subscriptionsByOwner.TryGetValue(ownerId, out var ids))
+					subscriptionsByOwner[ownerId] = ids = RentList<int>();
+				ids.Add(sceneId);
 			} else {
-				// 没有所有者 || 所有者不在成员列表中 && 是客机 -> 客机向主机请求分配所有权
-				identity.CurrentOwnerId = 0;
-				ownerRequests.Add(identity.networkId);
+				_entityOwners.Remove(sceneId);
+				identity.SetOwner(0);
+				if (MPSteamworks.IsHost) {
+					// 没有所有者 || 所有者不在成员列表中 && 是主机 -> 主机优先自行分配所有权给自己
+					if (SetEntityOwner(sceneId, MPSteamworks.UserSteamId)) localClaims.Add(sceneId);
+				} else {
+					// 没有所有者 || 所有者不在成员列表中 && 是客机 -> 客机向主机请求分配所有权
+					ownerRequests.Add(sceneId);
+				}
 			}
 		}
+
 		if (ownerRequests.Count > 0) SendOwnerRequest(ownerRequests);
 		foreach (var pair in subscriptionsByOwner) SendSubscriptionRequest(pair.Value, pair.Key);
 		if (localClaims.Count > 0) BroadcastOwnerResponse(localClaims, MPSteamworks.UserSteamId);
-		// 归还内存
+
 		foreach (var pair in subscriptionsByOwner) ReturnList(pair.Value);
 		ReturnDictionary(subscriptionsByOwner);
 		ReturnList(localClaims);
@@ -1000,35 +900,37 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 放弃实体所有权或取消订阅
 	/// </summary>
 	public void AbandonOwnerOrUnsubscribe(NetworkedGameEntity identity) {
-		if (identity == null || identity.networkId == 0) return;
+		if (identity == null || identity.NetworkId.InstanceId == 0) return;
 		if (identity.IsOwnedByMe) {
 			// 如果是所有者, 放弃所有权
 			AbandonOwnership(new[] { identity });
 		} else if (identity.HasOwner) {
 			// 如果是订阅者, 向所有者发送取消订阅请求
-			SendUnsubscriptionRequest(new[] { identity.networkId }, identity.CurrentOwnerId);
+			SendUnsubscriptionRequest(new[] { identity.NetworkId.InstanceId }, identity.OwnerId);
 		}
 	}
+
 	public void AbandonOwnerOrUnsubscribe(IReadOnlyList<NetworkedGameEntity> identities) {
 		if (identities == null || identities.Count == 0) return;
-		// 所有者放弃所有权
-		var owned = RentList<NetworkedGameEntity>();
-		// 客机退订阅
-		var unsubscriptions = RentDictionary<IDType, List<ulong>>();
+
+		var owned = RentList<NetworkedGameEntity>();// 所有者放弃所有权列表
+		var unsubscriptions = RentDictionary<IDType, List<int>>();// 客机退订阅列表
+
 		foreach (var identity in identities) {
-			if (identity == null || identity.networkId == 0) continue;
+			if (identity == null || identity.NetworkId.InstanceId == 0) continue;
 			// 如果是所有者, 放弃所有权
 			if (identity.IsOwnedByMe) owned.Add(identity);
 			// 如果是订阅者, 向所有者发送取消订阅请求
 			else if (identity.HasOwner) {
-				if (!unsubscriptions.TryGetValue(identity.CurrentOwnerId, out var ids))
-					unsubscriptions[identity.CurrentOwnerId] = ids = RentList<ulong>();
-				ids.Add(identity.networkId);
+				if (!unsubscriptions.TryGetValue(identity.OwnerId, out var ids))
+					unsubscriptions[identity.OwnerId] = ids = RentList<int>();
+				ids.Add(identity.NetworkId.InstanceId);
 			}
 		}
+
 		if (owned.Count > 0) AbandonOwnership(owned);
 		foreach (var pair in unsubscriptions) SendUnsubscriptionRequest(pair.Value, pair.Key);
-		// 归还内存
+
 		foreach (var pair in unsubscriptions) ReturnList(pair.Value);
 		ReturnDictionary(unsubscriptions);
 		ReturnList(owned);
@@ -1037,21 +939,21 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// <summary>
 	/// 作为所有者接受其他玩家对实体的订阅
 	/// </summary>
-	private void AddSubscriber(IReadOnlyList<ulong> networkIds, IDType subscriberId) {
+	private void AddSubscriber(IReadOnlyList<int> sceneIds, IDType subscriberId) {
 		var identityList = RentList<NetworkedGameEntity>();
-		foreach (var networkId in networkIds) {
-			if (!_entitySubscribers.TryGetValue(networkId, out var subscribers)) {
+		foreach (int sceneId in sceneIds) {
+			if (!_entitySubscribers.TryGetValue(sceneId, out var subscribers)) {
 				subscribers = new HashSet<IDType>();
-				_entitySubscribers[networkId] = subscribers;
+				_entitySubscribers[sceneId] = subscribers;
 			}
 			if (subscribers.Add(subscriberId)) {
-				if (enemies.TryGetValue(networkId, out var identity) && identity != null)
+				if (enemies.TryGetValue(sceneId, out var identity) && identity != null)
 					identityList.Add(identity);
 				// TODO 实体不存在时放弃
 			}
 		}
-		// 广播(单发)实体状态
-		BroadcastInitialStateBatch(new List<IDType> { subscriberId }, identityList);
+		if (identityList.Count > 0)
+			BroadcastInitialStateBatch(new List<IDType> { subscriberId }, identityList);
 		ReturnList(identityList);
 	}
 
@@ -1066,20 +968,18 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			.Select(pair => pair.Key).ToList();
 		ClearEntityOwner(abandonedIds);
 		// 移除该玩家在所有实体上的订阅关系
-		var emptySubscriberIds = new List<ulong>();
-		foreach (var (networkId, subscribers) in _entitySubscribers) {
+		var emptySubscriberIds = new List<int>();
+		foreach (var (sceneId, subscribers) in _entitySubscribers) {
 			subscribers.Remove(friend.Id);
-			if (subscribers.Count == 0) 
-				emptySubscriberIds.Add(networkId);
+			if (subscribers.Count == 0)
+				emptySubscriberIds.Add(sceneId);
 		}
-		// 已经没有订阅者的集合
-		foreach (var networkId in emptySubscriberIds) {
-			_entitySubscribers.Remove(networkId);
-		}
+		// 移除已经没有订阅者的集合
+		foreach (int sceneId in emptySubscriberIds)
+			_entitySubscribers.Remove(sceneId);
 		// 清理该玩家尚未确认的待处理订阅
-		foreach (var pending in _pendingSubscriptions.Values) {
+		foreach (var pending in _pendingSubscriptions.Values) 
 			pending.RemoveAll(id => id == friend.Id);
-		}
 	}
 
 	#endregion
@@ -1091,22 +991,22 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleDamage"/>
 	/// </summary>
 	public void SendEnemyDamage(GameEntity entity, Damageable.DamageInfo info) {
-		if (!MPCore.CanSync || !IsEnabled || ApplyingRemoteState || info == null) return;
-		int instanceId = entity.gameObject.GetInstanceID();
-		if (!_byInstanceId.TryGetValue(instanceId, out var identity) || identity == null
-			|| identity.networkId == 0 || !identity.HasOwner || identity.IsOwnedByMe) return;
+		if (!MPCore.CanSync || !IsEnabled || ApplyingRemoteState || info == null || entity == null) return;
+		int unityInstanceId = entity.gameObject.GetInstanceID();
+		if (!_byInstanceId.TryGetValue(unityInstanceId, out var identity) || identity == null
+			|| identity.NetworkId.InstanceId == 0 || !identity.HasOwner || identity.IsOwnedByMe) return;
+
 		bool isSourcePlayer = info.sourceEntity != null && info.sourceEntity is ENT_Player;
-		// 构建并发送伤害请求数据包
-		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
+		var writer = GetWriter(MPSteamworks.UserSteamId, identity.OwnerId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.Damage);
-		writer.Put(identity.networkId);
+		writer.Put(identity.NetworkId.InstanceId);
 		writer.Put(info.amount);
 		writer.Put(info.type);
 		writer.Put(info.tags);
 		writer.Put(info.position);
 		writer.Put(info.force);
 		writer.Put(isSourcePlayer);
-		MPSteamworks.Instance.SendToPeer(identity.CurrentOwnerId, writer, SendType.Reliable);
+		MPSteamworks.Instance.SendToPeer(identity.OwnerId, writer, SendType.Reliable);
 	}
 
 	/// <summary>
@@ -1121,10 +1021,9 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 		for (int i = 0; i < batch.Count; i++) {
 			var identity = batch[i];
-			writer.Put(identity.networkId);
+			writer.Put(identity.NetworkId.InstanceId);
 			// 记录长度前缀保存的偏移位置
 			int lengthOffset = writer.Position;
-			// 先写入 2 字节占位符 (ushort)
 			writer.Put((ushort)0);
 			// 记录数据段起始位置并写入 Entity 变动状态
 			int startDataPos = writer.Position;
@@ -1133,17 +1032,15 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			// 计算实际 Payload 长度并原地回填到 lengthOffset
 			ushort payloadSize = (ushort)(endDataPos - startDataPos);
 			if (payloadSize > ushort.MaxValue) {
-				MPMain.LogError($"InitialState payload too large: {identity.networkId}, {payloadSize}");
+				MPMain.LogError($"InitialState payload too large: {identity}, {payloadSize}");
 				return;
 			}
 			writer.PutUShortAt(lengthOffset, payloadSize);
 		}
 
 		ReadOnlySpan<IDType> span = subGroup.Span;
-		for (int i = 0; i < span.Length; i++) {
-			IDType subscriberId = span[i];
-			MPSteamworks.Instance.SendToPeer(subscriberId, writer, SendType.Unreliable | SendType.NoNagle);
-		}
+		for (int i = 0; i < span.Length; i++) 
+			MPSteamworks.Instance.SendToPeer(span[i], writer, SendType.Unreliable | SendType.NoNagle);
 	}
 
 	/// <summary>
@@ -1154,7 +1051,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (!MPCore.CanSync || !IsEnabled) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.Kill);
-		writer.Put(identity.networkId);
+		writer.Put(identity.NetworkId.InstanceId);
 		writer.Put(type);
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
 	}
@@ -1167,7 +1064,6 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (MPSteamworks.IsHost || !IsEnabled) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPSteamworks.Instance.HostSteamId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.SnapshotRequest);
-
 		MPSteamworks.Instance.SendToHost(writer, SendType.Reliable);
 	}
 
@@ -1175,14 +1071,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 客机向主机请求成为实体的新所有者
 	/// 接收函数: <see cref="HandleOwnerRequest"/>
 	/// </summary>
-	public void SendOwnerRequest(IReadOnlyList<ulong> networkIds) {
-		if (!MPCore.CanSync || !IsEnabled || MPSteamworks.IsHost) return;
-		var ids = networkIds.Where(id => id != 0).Distinct().ToList();
+	public void SendOwnerRequest(IReadOnlyList<int> sceneIds) {
+		if (!MPCore.CanSync || !IsEnabled || MPSteamworks.IsHost || sceneIds == null) return;
+		var ids = sceneIds.Where(id => id != 0).Distinct().ToList();
 		if (ids.Count == 0) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPSteamworks.Instance.HostSteamId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.OwnerRequest);
 		writer.Put(ids.Count);
-		foreach (var id in ids) writer.Put(id);
+		foreach (int id in ids) writer.Put(id);
 		MPSteamworks.Instance.SendToHost(writer, SendType.Reliable);
 	}
 
@@ -1190,14 +1086,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 主机广播实体的新所有者
 	/// 接收函数: <see cref="HandleOwnerResponse"/>
 	/// </summary>
-	public void BroadcastOwnerResponse(IReadOnlyList<ulong> networkIds, IDType ownerId) {
-		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost || ownerId == 0 || networkIds == null) return;
-		var ids = networkIds.Where(id => id != 0).Distinct().ToList();
+	public void BroadcastOwnerResponse(IReadOnlyList<int> sceneIds, IDType ownerId) {
+		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost || ownerId == 0 || sceneIds == null) return;
+		var ids = sceneIds.Where(id => id != 0).Distinct().ToList();
 		if (ids.Count == 0) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.OwnerResponse);
 		writer.Put(ids.Count);
-		foreach (ulong id in ids) { writer.Put(id); writer.Put(ownerId); }
+		foreach (int id in ids) { writer.Put(id); writer.Put(ownerId); }
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
 	}
 
@@ -1205,14 +1101,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 主机向目标单发实体的新所有者
 	/// 接收函数: <see cref="HandleOwnerResponse"/>
 	/// </summary>
-	public void SendOwnerResponse(IReadOnlyList<ulong> networkIds, IDType ownerId, IDType targetId) {
-		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost || ownerId == 0 || targetId == 0 || networkIds == null) return;
-		var ids = networkIds.Where(id => id != 0).Distinct().ToList();
+	public void SendOwnerResponse(IReadOnlyList<int> sceneIds, IDType ownerId, IDType targetId) {
+		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost || ownerId == 0 || targetId == 0 || sceneIds == null) return;
+		var ids = sceneIds.Where(id => id != 0).Distinct().ToList();
 		if (ids.Count == 0) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, targetId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.OwnerResponse);
 		writer.Put(ids.Count);
-		foreach (ulong id in ids) { writer.Put(id); writer.Put(ownerId); }
+		foreach (int id in ids) { writer.Put(id); writer.Put(ownerId); }
 		MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Reliable);
 	}
 
@@ -1220,14 +1116,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 所有者广播 所有权放弃事件
 	/// 接收函数: <see cref="HandleOwnerAbandon"/>
 	/// </summary>
-	public void BroadcastOwnerAbandon(IReadOnlyList<ulong> networkIds, bool abandonAll = false) {
+	public void BroadcastOwnerAbandon(IReadOnlyList<int> sceneIds, bool abandonAll = false) {
 		if (!MPCore.CanSync || !IsEnabled) return;
-		var ids = (networkIds ?? Array.Empty<ulong>()).Where(id => id != 0).Distinct().ToList();
+		var ids = (sceneIds ?? Array.Empty<int>()).Where(id => id != 0).Distinct().ToList();
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.OwnerAbandon);
 		writer.Put(abandonAll);
 		writer.Put(ids.Count);
-		foreach (ulong id in ids) writer.Put(id);
+		foreach (int id in ids) writer.Put(id);
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
 	}
 
@@ -1235,14 +1131,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 客机向所有者申请订阅
 	/// 接收函数: <see cref="HandleSubscriptionRequest"/>
 	/// </summary>
-	public void SendSubscriptionRequest(IReadOnlyList<ulong> networkIds, IDType ownerId) {
-		if (ownerId == 0 || networkIds == null) return;
-		var ids = networkIds.Where(id => id != 0).Distinct().ToList();
+	public void SendSubscriptionRequest(IReadOnlyList<int> sceneIds, IDType ownerId) {
+		if (ownerId == 0 || sceneIds == null) return;
+		var ids = sceneIds.Where(id => id != 0).Distinct().ToList();
 		if (ids.Count == 0) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, ownerId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.SubscriptionRequest);
 		writer.Put(ids.Count);
-		foreach (ulong id in ids) writer.Put(id);
+		foreach (int id in ids) writer.Put(id);
 		MPSteamworks.Instance.SendToPeer(ownerId, writer, SendType.Reliable);
 	}
 
@@ -1250,14 +1146,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 客机向所有者申请退订阅
 	/// 接收函数: <see cref="HandleUnsubscriptionRequest"/>
 	/// </summary>
-	public void SendUnsubscriptionRequest(IReadOnlyList<ulong> networkIds, IDType ownerId) {
-		if (ownerId == 0 || networkIds == null) return;
-		var ids = networkIds.Where(id => id != 0).Distinct().ToList();
+	public void SendUnsubscriptionRequest(IReadOnlyList<int> sceneIds, IDType ownerId) {
+		if (ownerId == 0 || sceneIds == null) return;
+		var ids = sceneIds.Where(id => id != 0).Distinct().ToList();
 		if (ids.Count == 0) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, ownerId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.UnsubscriptionRequest);
 		writer.Put(ids.Count);
-		foreach (ulong id in ids) writer.Put(id);
+		foreach (int id in ids) writer.Put(id);
 		MPSteamworks.Instance.SendToPeer(ownerId, writer, SendType.Reliable);
 	}
 
@@ -1265,20 +1161,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 单发自定义模块数据
 	/// 接收函数: <see cref="HandleCustomFeature"/>
 	/// </summary>
-	public void SendCustomFeature(
-		IDType targetId, ulong networkId, byte customIndex,
-		Action<DataWriter> action, bool needReply = false
-	) {
-		if (networkId == 0 || action == null) return;
-		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
-
+	public void SendCustomFeature(IDType targetId, int sceneId, byte customIndex, Action<DataWriter> action, bool needReply = false) {
+		if (sceneId == 0 || action == null) return;
+		var writer = GetWriter(MPSteamworks.UserSteamId, targetId, PacketType.EnemySync);
 		writer.Put((byte)EnemySyncAction.CustomFeature);
-		writer.Put(networkId);
+		writer.Put(sceneId);
 		writer.Put(customIndex);
 		writer.Put(needReply);
-
 		action(writer);
-
 		MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Reliable);
 	}
 
@@ -1286,20 +1176,16 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 广播自定义模块数据
 	/// 接收函数: <see cref="HandleCustomFeature"/>
 	/// </summary>
-	public void BroadcastCustomFeature(
-		ulong networkId, byte customIndex, Action<DataWriter> action, bool needReply = false
-	) {
-		if (networkId == 0 || action == null) return;
-		if (!_entitySubscribers.TryGetValue(networkId, out var subscribers) || subscribers.Count == 0)
+	public void BroadcastCustomFeature(int sceneId, byte customIndex, Action<DataWriter> action, bool needReply = false) {
+		if (sceneId == 0 || action == null) return;
+		if (!_entitySubscribers.TryGetValue(sceneId, out var subscribers) || subscribers.Count == 0)
 			return;
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
-
 		writer.Put((byte)EnemySyncAction.CustomFeature);
-		writer.Put(networkId);
+		writer.Put(sceneId);
 		writer.Put(customIndex);
 		writer.Put(needReply);
-
 		action(writer);
 
 		foreach (var targetId in subscribers)
@@ -1310,13 +1196,11 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 回复 自定义模块数据失败 (对象不存在/模块不存在)
 	/// 接收函数: <see cref="HandleCustomFeatureReply"/>
 	/// </summary>
-	private void SendCustomFeatureReply(IDType targetId, ulong networkId, byte customIndex) {
+	private void SendCustomFeatureReply(IDType targetId, int sceneId, byte customIndex) {
 		var writer = GetWriter(MPSteamworks.UserSteamId, targetId, PacketType.EnemySync);
-
 		writer.Put((byte)EnemySyncAction.CustomFeatureReply);
-		writer.Put(networkId);
+		writer.Put(sceneId);
 		writer.Put(customIndex);
-
 		MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Reliable);
 	}
 
@@ -1333,27 +1217,24 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		for (int i = 0; i < batch.Count; i++) {
 			var identity = batch[i];
 			if (identity == null) continue;
-			writer.Put(identity.networkId);
+			writer.Put(identity.NetworkId.InstanceId);
 			// 记录长度前缀保存的偏移位置
 			int lengthOffset = writer.Position;
-			// 先写入 2 字节占位符 (ushort)
 			writer.Put((ushort)0);
-			// 记录数据段起始位置并写入 Entity 变动状态
 			int startDataPos = writer.Position;
-			// 写入所有实现 IInitialSyncFeature 的模块
 			identity.WriteInitialSync(writer);
 			int endDataPos = writer.Position;
 			int payloadSize = endDataPos - startDataPos;
 			if (payloadSize > ushort.MaxValue) {
-				MPMain.LogError($"InitialState payload too large: {identity.networkId}, {payloadSize}");
+				MPMain.LogError($"InitialState payload too large: {identity}, {payloadSize}");
 				return;
 			}
 			// 计算实际 Payload 长度并原地回填到 lengthOffset
 			writer.PutUShortAt(lengthOffset, (ushort)payloadSize);
 		}
 
-		foreach (var subscriberId in subGroup) 
-			MPSteamworks.Instance.SendToPeer(subscriberId,writer,SendType.Reliable | SendType.NoNagle);
+		foreach (var subscriberId in subGroup)
+			MPSteamworks.Instance.SendToPeer(subscriberId, writer, SendType.Reliable | SendType.NoNagle);
 	}
 
 	#endregion
@@ -1365,24 +1246,27 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendEnemyDamage"/>
 	/// </summary>
 	private void HandleDamage(IDType senderId, DataReader reader) {
-		ulong networkId = reader.GetULong();
+		int sceneId = reader.GetInt();
 		float amount = reader.GetFloat();
 		string type = reader.GetString();
 		List<string> tags = reader.GetStringList();
 		Vector3 position = reader.GetVector3();
 		Vector3 force = reader.GetVector3();
 		bool isSourcePlayer = reader.GetBool();
-		if (!enemies.TryGetValue(networkId, out var identity) || identity == null) return;
-		var entity = identity.GetComponent<GameEntity>();
+
+		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null) return;
+		var entity = identity.Entity;
 		if (entity == null) return;
 		// 构建伤害信息并应用
 		GameEntity? sourceEntity = isSourcePlayer
-									&& RPManager.Instance.Players.TryGetValue(senderId, out var player)
-									&& player.remotePlayer != null
-									? player.remotePlayer : null;
+			&& RPManager.Instance.Players.TryGetValue(senderId, out var player)
+			&& player.remotePlayer != null
+			? player.remotePlayer : null;
+
 		var info = Damageable.DamageInfo.CreateDamageInfo(amount, type, tags, sourceEntity);
 		info.position = position;
 		info.force = force;
+
 		ApplyingRemoteState = true;
 		try {
 			entity.Damage(info);
@@ -1397,16 +1281,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleState(IDType senderId, DataReader reader) {
 		byte count = reader.GetByte();
-		// 退订阅请求列表
-		var unsubList = RentList<ulong>();
+		var unsubList = RentList<int>();
 		ApplyingRemoteState = true;
 		try {
 			for (int i = 0; i < count; i++) {
-				ulong networkId = reader.GetULong();
-				ushort payloadSize = reader.GetUShort(); // 读取当前实体的数据包 Payload 字节长度
-				if (enemies.TryGetValue(networkId, out var identity) && identity != null) {
+				int sceneId = reader.GetInt();
+				ushort payloadSize = reader.GetUShort();
+				if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
 					int startPos = reader.Position;
-					// 反序列化变动的 Feature 模块
 					identity.ReadSyncState(reader);
 					// 若 Feature 读写不一致,强制将游标修正到正确位置
 					int readBytes = reader.Position - startPos;
@@ -1414,13 +1296,13 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 				} else {
 					// 客机未找到实体时,跳过该实体的字节数,记录退订阅请求
 					reader.Skip(payloadSize);
-					unsubList.Add(networkId);
+					unsubList.Add(sceneId);
 				}
 			}
 		} finally {
 			ApplyingRemoteState = false;
 			// 发送退订阅请求
-			SendUnsubscriptionRequest(unsubList, senderId);
+			if (unsubList.Count > 0) SendUnsubscriptionRequest(unsubList, senderId);
 			ReturnList(unsubList);
 		}
 	}
@@ -1431,14 +1313,12 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleKill(DataReader reader) {
 		if (MPSteamworks.IsHost) return;
-
-		ulong networkId = reader.GetULong();
+		int sceneId = reader.GetInt();
 		string killType = reader.GetString();
 		if (string.IsNullOrEmpty(killType)) killType = "diedSync";
 
-		if (!enemies.TryGetValue(networkId, out var identity) || identity == null) return;
-
-		identity.GetComponent<GameEntity>()?.Kill(killType);
+		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null) return;
+		identity.Entity?.Kill(killType);
 	}
 
 	/// <summary>
@@ -1446,12 +1326,11 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendSnapshotRequest"/>
 	/// </summary>
 	public void HandleSnapshotRequest(IDType senderId) {
-		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost) return;
+		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost || WorldSyncManager.Instance == null) return;
 		if (senderId == 0 || senderId == MPSteamworks.UserSteamId) return;
-		// 停止旧协程
+
 		if (_snapshotSyncRoutines.TryGetValue(senderId, out var existing) && existing != null)
 			WorldSyncManager.Instance.StopCoroutine(existing);
-		// 启动协程分帧发送
 		_snapshotSyncRoutines[senderId] = WorldSyncManager.Instance.StartCoroutine(SendSnapshotRoutine(senderId));
 	}
 
@@ -1462,34 +1341,33 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	private void HandleSnapshotChunk(DataReader reader) {
 		if (MPSteamworks.IsHost) return;
 
-		byte snapshotType = reader.GetByte(); // 0=所有权映射, 1=死亡记录
+		byte snapshotType = reader.GetByte();
+		int count = reader.GetInt();
 
 		if (snapshotType == 0) {
-			int count = reader.GetInt();
 			for (int i = 0; i < count; i++) {
-				ulong networkId = reader.GetULong();
+				int sceneId = reader.GetInt();
 				IDType ownerId = reader.GetULong();
-				_entityOwners[networkId] = ownerId;
-				if (enemies.TryGetValue(networkId, out var identity) && identity != null) {
-					identity.CurrentOwnerId = ownerId;
+				if (sceneId == 0) continue;
+
+				if (ownerId != 0) _entityOwners[sceneId] = ownerId;
+				else _entityOwners.Remove(sceneId);
+
+				if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
+					identity.SetOwner(ownerId);
 					RequestOwnerOrSubscription(identity);
 				}
 			}
-			return;
 		} else if (snapshotType == 1) {
-			int count = reader.GetInt();
 			for (int i = 0; i < count; i++) {
-				ulong networkId = reader.GetULong();
+				int sceneId = reader.GetInt();
 				string diedType = reader.GetString();
-				_diedEntities[networkId] = diedType;
-				// 客机收到死亡记录后, 如果本地有该生物, 立即杀死
-				if (enemies.TryGetValue(networkId, out var identity)
-					&& identity != null && identity.TryGetComponent<GameEntity>(out var entity)) {
-					if (string.IsNullOrEmpty(diedType)) entity.Kill("diedSync");
-					else entity.Kill(diedType);
+				_diedEntities[sceneId] = diedType;
+
+				if (enemies.TryGetValue(sceneId, out var identity) && identity?.Entity != null) {
+					identity.Entity.Kill(string.IsNullOrEmpty(diedType) ? "diedSync" : diedType);
 				}
 			}
-			return;
 		}
 	}
 
@@ -1499,41 +1377,39 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleOwnerRequest(IDType senderId, DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost) return;
-		// 获取申请包
 		int count = reader.GetInt();
 		if (count <= 0 || count > 4096) return;
-		// 确定归该玩家所有 需要广播的队列
-		var claimedIds = RentList<ulong>();
-		// 不归该玩家所有 需要回信矫正的字典
-		var responses = RentDictionary<IDType, List<ulong>>();
-		ulong networkId = 0;
-		IDType currentOwnerId = 0;
+
+		var claimedIds = RentList<int>();       // 确定归该玩家所有 需要广播的队列
+		var responses = RentDictionary<IDType, List<int>>();        // 不归该玩家所有 需要回信矫正的字典
+
 		for (int i = 0; i < count; i++) {
-			networkId = reader.GetULong();
-			if (networkId == 0) continue;
-			if (!_entityOwners.TryGetValue(networkId, out currentOwnerId)
-				|| currentOwnerId != MPSteamworks.UserSteamId && !MPSteamworks.ContainsMemberID(currentOwnerId)) {
+			int sceneId = reader.GetInt();
+			if (sceneId == 0) continue;
+
+			if (!_entityOwners.TryGetValue(sceneId, out var currentOwnerId)
+				|| (currentOwnerId != MPSteamworks.UserSteamId && !MPSteamworks.ContainsMemberID(currentOwnerId))) {
 				// 没有所有者 || 所有者不在成员列表中, 主机直接分配给请求者
-				if (SetEntityOwner(networkId, senderId)) {
-					claimedIds.Add(networkId);
-				} else if (_entityOwners.TryGetValue(networkId, out currentOwnerId)) {
+				if (SetEntityOwner(sceneId, senderId)) {
+					claimedIds.Add(sceneId);
+				} else if (_entityOwners.TryGetValue(sceneId, out currentOwnerId)) {
 					// 所有者更新设置失败 加入矫正回信
 					if (!responses.TryGetValue(currentOwnerId, out var ids))
-						responses[currentOwnerId] = ids = RentList<ulong>();
-					ids.Add(networkId);
+						responses[currentOwnerId] = ids = RentList<int>();
+					ids.Add(sceneId);
 				}
 			} else {
 				// 已有所有者 加入矫正回信
 				if (!responses.TryGetValue(currentOwnerId, out var ids))
-					responses[currentOwnerId] = ids = RentList<ulong>();
-				ids.Add(networkId);
+					responses[currentOwnerId] = ids = RentList<int>();
+				ids.Add(sceneId);
 			}
 		}
 		// 广播新所有者
 		if (claimedIds.Count > 0) BroadcastOwnerResponse(claimedIds, senderId);
 		// 纠正错误所有者
 		foreach (var pair in responses) SendOwnerResponse(pair.Value, pair.Key, senderId);
-		// 归还内存
+
 		foreach (var pair in responses) ReturnList(pair.Value);
 		ReturnDictionary(responses);
 		ReturnList(claimedIds);
@@ -1548,32 +1424,32 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (!MPCore.CanSync || !IsEnabled) return;
 		int count = reader.GetInt();
 		if (count <= 0 || count > 4096) return;
-		// 所有者失败收集
-		var abandonGroups = RentList<ulong>();
-		// 订阅收集
-		var subscriptionGroups = RentDictionary<IDType, List<ulong>>();
+
+		var abandonGroups = RentList<int>();// 成为所有者失败列表
+		var subscriptionGroups = RentDictionary<IDType, List<int>>();       // 订阅队列
+
 		for (int i = 0; i < count; i++) {
-			ulong networkId = reader.GetULong();
+			int sceneId = reader.GetInt();
 			IDType ownerId = reader.GetULong();
-			if (networkId == 0 || ownerId == 0) continue;
-			if (!SetEntityOwner(networkId, ownerId) && networkId != 0) {
+			if (sceneId == 0 || ownerId == 0) continue;
+			if (!SetEntityOwner(sceneId, ownerId)) {
 				// 成为所有者失败 进行放弃记录
-				MPMain.LogWarning($"[MP EnemySync] Failed to apply owner {ownerId} for entity {networkId}.");
-				abandonGroups.Add(networkId);
+				MPMain.LogWarning($"[MP EnemySync] Failed to apply owner {ownerId} for entity {sceneId}.");
+				abandonGroups.Add(sceneId);
 				continue;
 			}
-			if (ownerId != MPSteamworks.UserSteamId && enemies.ContainsKey(networkId)) {
+			if (ownerId != MPSteamworks.UserSteamId && enemies.ContainsKey(sceneId)) {
 				// 不是所有者 && 存在实体 向所有者请求订阅
 				if (!subscriptionGroups.TryGetValue(ownerId, out var ids))
-					subscriptionGroups[ownerId] = ids = RentList<ulong>();
-				ids.Add(networkId);
+					subscriptionGroups[ownerId] = ids = RentList<int>();
+				ids.Add(sceneId);
 			}
 		}
 		// 广播所有者失败 进行放弃的id集合
 		BroadcastOwnerAbandon(abandonGroups);
 		// 进行批量订阅
 		foreach (var pair in subscriptionGroups) SendSubscriptionRequest(pair.Value, pair.Key);
-		// 归还内存
+
 		foreach (var pair in subscriptionGroups) ReturnList(pair.Value);
 		ReturnDictionary(subscriptionGroups);
 		ReturnList(abandonGroups);
@@ -1588,28 +1464,24 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		bool abandonAll = reader.GetBool();
 		int count = reader.GetInt();
 		if (count < 0 || count > 4096) return;
-		var abandonedIds = RentList<ulong>();
-		// 收集放弃所有权的对象
+		var abandonedIds = RentList<int>();// 放弃所有权的对象列表
 		for (int i = 0; i < count; i++) {
-			ulong id = reader.GetULong();
+			int id = reader.GetInt();
 			if (id != 0) abandonedIds.Add(id);
 		}
 		if (abandonAll) {
-			// 放弃发送者当前拥有的全部实体
-			foreach (var (networkId, ownerId) in _entityOwners) 
-				if (ownerId == senderId) abandonedIds.Add(networkId);
+			// 放弃订阅发送者当前拥有的全部实体
+			foreach (var (sceneId, ownerId) in _entityOwners)
+				if (ownerId == senderId) abandonedIds.Add(sceneId);
 		} else {
-			// 只保留确实属于发送者的实体
-			// 倒序删除, 不会破坏遍历
 			for (int i = abandonedIds.Count - 1; i >= 0; i--) {
-				ulong networkId = abandonedIds[i];
-				if (!_entityOwners.TryGetValue(networkId, out var ownerId) || ownerId != senderId) 
+				int sceneId = abandonedIds[i];
+				if (!_entityOwners.TryGetValue(sceneId, out var ownerId) || ownerId != senderId)
 					abandonedIds.RemoveAt(i);
 			}
 		}
 		// 批量放弃
 		ClearEntityOwner(abandonedIds);
-		// 归还内存
 		ReturnList(abandonedIds);
 	}
 
@@ -1621,23 +1493,28 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (!MPCore.CanSync || !IsEnabled || senderId == 0) return;
 		int count = reader.GetInt();
 		if (count <= 0 || count > 4096) return;
-		// 订阅处理收集
-		var subscriberList = RentList<ulong>();
+
+		var subscriberList = RentList<int>();// 订阅处理收集列表
 		for (int i = 0; i < count; i++) {
-			ulong networkId = reader.GetULong();
-			if (networkId == 0) continue;
-			if (_entityOwners.TryGetValue(networkId, out var ownerId)) {
+			int sceneId = reader.GetInt();
+			if (sceneId == 0) continue;
+			if (_entityOwners.TryGetValue(sceneId, out var ownerId)) {
 				// 确认是所有者, 直接处理订阅
-				if (ownerId == MPSteamworks.UserSteamId) subscriberList.Add(networkId);
+				if (ownerId == MPSteamworks.UserSteamId) subscriberList.Add(sceneId);
 				// 存在其他所有者 忽略
 				else continue;
-			} else if (!_pendingSubscriptions.TryGetValue(networkId, out var pending)) {
-				// 还不是所有者, 放入暂存缓冲区 
-				_pendingSubscriptions[networkId] = pending = new List<IDType>();
+			} else {
+				// 还不是所有者, 放入暂存缓冲区
+				if (!_pendingSubscriptions.TryGetValue(sceneId, out var pending)) {
+					pending = new List<IDType>();
+					_pendingSubscriptions[sceneId] = pending;
+				}
 				if (!pending.Contains(senderId)) pending.Add(senderId);
 			}
 		}
+
 		AddSubscriber(subscriberList, senderId);
+		ReturnList(subscriberList);
 	}
 
 	/// <summary>
@@ -1648,15 +1525,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (!MPCore.CanSync || !IsEnabled || senderId == 0) return;
 		int count = reader.GetInt();
 		if (count <= 0 || count > 4096) return;
+
 		for (int i = 0; i < count; i++) {
-			ulong networkId = reader.GetULong();
-			// 订阅删除
-			if (_entitySubscribers.TryGetValue(networkId, out var subscribers))
+			int sceneId = reader.GetInt();
+			if (_entitySubscribers.TryGetValue(sceneId, out var subscribers))
 				subscribers.Remove(senderId);
-			// 缓存订阅删除
-			if (_pendingSubscriptions.TryGetValue(networkId, out var pending)) {
+			if (_pendingSubscriptions.TryGetValue(sceneId, out var pending)) {
 				pending.Remove(senderId);
-				if (pending.Count == 0) _pendingSubscriptions.Remove(networkId);
+				if (pending.Count == 0) _pendingSubscriptions.Remove(sceneId);
 			}
 		}
 	}
@@ -1667,16 +1543,17 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastCustomFeature"/>
 	/// </summary>
 	private void HandleCustomFeature(IDType senderId, DataReader reader) {
-		ulong networkId = reader.GetULong();
+		int sceneId = reader.GetInt();
 		byte customIndex = reader.GetByte();
 		bool needReply = reader.GetBool();
-		// 组件不存在 || 模块不存在
-		if (!enemies.TryGetValue(networkId, out var identity) || identity == null
+		// 对象不存在 || 组件不存在 || 模块不存在
+		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null
 			|| !identity.TryGetCustomFeature(customIndex, out var feature)) {
 			// 需要回复 -> 回复失败
-			if (needReply) SendCustomFeatureReply(senderId, networkId, customIndex);
+			if (needReply) SendCustomFeatureReply(senderId, sceneId, customIndex);
 			return;
 		}
+
 		ApplyingRemoteState = true;
 		try {
 			feature.HandleCustomMessage(senderId, reader, needReply);
@@ -1690,10 +1567,10 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendCustomFeatureReply"/>
 	/// </summary>
 	private void HandleCustomFeatureReply(IDType senderId, DataReader reader) {
-		ulong networkId = reader.GetULong();
+		int sceneId = reader.GetInt();
 		byte customIndex = reader.GetByte();
 
-		if (!enemies.TryGetValue(networkId, out var identity) || identity == null) return;
+		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null) return;
 		if (identity.TryGetCustomFeature(customIndex, out var feature))
 			feature.HandleCustomReply(senderId);
 	}
@@ -1704,23 +1581,21 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleInitialStateBatch(IDType senderId, DataReader reader) {
 		byte count = reader.GetByte();
-		var unsubList = RentList<ulong>();
+		var unsubList = RentList<int>();
 		ApplyingRemoteState = true;
 		try {
 			for (int i = 0; i < count; i++) {
-				ulong networkId = reader.GetULong();
+				int sceneId = reader.GetInt();
 				ushort payloadSize = reader.GetUShort();
-				if (enemies.TryGetValue(networkId, out var identity) && identity != null) {
+				if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
 					int startPos = reader.Position;
-					// 读取所有 IInitialSyncFeature 的初始状态
 					identity.ReadInitialSync(reader);
-					// 修正读取游标, 避免单个 Feature 的读写不一致
 					int readBytes = reader.Position - startPos;
 					if (readBytes != payloadSize) reader.Position = startPos + payloadSize;
 				} else {
 					// 实体不存在, 跳过其 Payload 并请求取消订阅
 					reader.Skip(payloadSize);
-					unsubList.Add(networkId);
+					unsubList.Add(sceneId);
 				}
 			}
 		} finally {
@@ -1757,8 +1632,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (tagger != null && tagger.tags.Contains(MPKeys.CREATURE_TAGGER)) return true; // CREATURE_TAGGER (生物标签)
 		// 检查命名约定
 		var rootName = entity.name;
-		return rootName.StartsWith("Denizen_", StringComparison.OrdinalIgnoreCase)  // "Denizen_" 前缀
-			|| rootName.StartsWith("DEN_", StringComparison.OrdinalIgnoreCase);     // "DEN_" 前缀
+		return rootName.StartsWith("Denizen_", StringComparison.OrdinalIgnoreCase)
+			|| rootName.StartsWith("DEN_", StringComparison.OrdinalIgnoreCase);
 	}
 
 	#endregion

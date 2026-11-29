@@ -1,12 +1,10 @@
-﻿using System;
-using System.Buffers;
-using System.Buffers.Binary;
-using System.Collections.Generic;
+﻿using System.Buffers.Binary;
 using System.Text;
-using Unity.VisualScripting;
 using UnityEngine;
 
 namespace WKMPMod.Data;
+
+// TODO: 使用unsafe原始指针进行读取
 public class DataReader {
 	private ReadOnlyMemory<byte> _data;	// 原始数据包
 	private int _position;	// 游标
@@ -258,16 +256,15 @@ public class DataReader {
 	/// <summary>
 	/// 读取单个实现了接口的对象
 	/// </summary>
-	public T Get<T>() where T : INetworkSerializable, new() {
+	public T Get<T>() where T : INetworkSerializable<T>, new() {
 		T obj = new T();
-		obj.Deserialize(this);
-		return obj;
+		return obj.Deserialize(this);
 	}
 
 	/// <summary>
 	/// out 版本: 适合临时读取, 避免克隆对象
 	/// </summary>
-	public void GetOut<T>(out T value) where T : struct, INetworkSerializable {
+	public void GetOut<T>(out T value) where T : struct, INetworkSerializable<T> {
 		value = default;
 		value.Deserialize(this);
 	}
@@ -275,14 +272,14 @@ public class DataReader {
 	/// <summary>
 	/// ref 版本: 重复利用外部变量内存, 避免克隆对象
 	/// </summary>
-	public void GetRef<T>(ref T value) where T : struct, INetworkSerializable {
+	public void GetRef<T>(ref T value) where T : struct, INetworkSerializable<T> {
 		value.Deserialize(this);
 	}
 
 	/// <summary>
 	/// 读取实现了接口的对象列表
 	/// </summary>
-	public List<T> GetList<T>() where T : INetworkSerializable, new() {
+	public List<T> GetList<T>() where T : INetworkSerializable<T>, new() {
 		int count = GetInt();
 		if (count <= 0) return new List<T>(0);
 
@@ -298,7 +295,7 @@ public class DataReader {
 	/// <summary>
 	/// 填充现有列表, 避免重新分配 List 内存
 	/// </summary>
-	public void GetList<T>(List<T> existingList) where T : INetworkSerializable, new() {
+	public void GetList<T>(List<T> existingList) where T : INetworkSerializable<T>, new() {
 		int count = GetInt();
 		existingList.Clear();
 		for (int i = 0; i < count; i++) {

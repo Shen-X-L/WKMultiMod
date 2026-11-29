@@ -18,18 +18,51 @@ namespace WKMPMod.World;
 /// 投射物同步操作类型
 /// </summary>
 public enum ProjectileSyncAction : byte {
-	Initialize,			// 投射物创建: 仅普通投射物被HOOK
-	Ricochet,			// 投射物弹射
-	CreateHitEffect,       // 投射物命中: 创建效果
+	Initialize,         // 投射物创建: 仅普通投射物被HOOK
+	Ricochet,           // 投射物弹射
+	CreateHitEffect,    // 投射物命中: 创建效果
 	ParentHitItem,      // 投射物命中: 创建物品
 	OnDestroy,          // 投射物销毁: 仅非普通投射物有销毁信号
-	GrappleCreate,  // 抓钩创建: 仅抓钩被HOOK
+	GrappleCreate,      // 抓钩创建: 仅抓钩被HOOK
 	GrappleState,       // 抓钩状态转移
-	GrappleLatched,     // 抓钩锁定: 抓钩钻头和手柄合并, 并转为Climable接管
+	GrappleLatched,     // 抓钩锁定: 抓钩钻头和手柄合并, 并转为Climbable接管
 	MotionState,        // 矛|回旋镖 状态转移
 	MotionSnapshot,     // 矛|回旋镖|追踪投射物 位置状态: 每帧更新的位置数据
 }
 
+/// <summary>
+/// <para>
+/// 普通投射物 状态机(实际不存在)信号:
+/// <list type="bullet">
+///   <item>Initialize: 初始化创建投射物</item>
+///   <item>Richochet: 投射物弹射, 矫正坐标</item>
+///   <item>CreateHitEffect: 投射物命中, 触发效果, 矫正坐标, 速度设0, 切换为Hit</item>
+/// </list>
+/// </para>
+/// <para>
+/// 钻头 状态机信号:
+/// <list type="bullet">
+///   <item>GrappleCreate: 通过额外数据初始化创建投射物</item>
+///   <item>Richochet: 投射物弹射, 矫正坐标</item>
+///   <item>CreateHitEffect: 投射物命中, 触发效果, 矫正坐标, 速度设0</item>
+///   <item>GrappleRecalling: 状态切换为 Recalling</item>
+///   <item>GrappleHasHit: 状态切换为 HasHit</item>
+///   <item>GrappleDropHand: 状态切换为 DropHand</item>
+///   <item>GrappleLatched: 状态切换为 Attached, 通知 ClimbableSyncModule 将其移交控制</item>
+///   <item>OnDestroy: 钻头回收, 进行销毁</item>
+/// </list>
+/// </para>
+/// <para>
+/// 矛|剪刀 状态机信号:
+/// <list type="bullet">
+///   <item>Initialize: 初始化创建</item>
+///   <item>Richochet: 弹射, 矫正坐标</item>
+///   <item>CreateHitEffect: (仅矛可用)命中, 触发效果, 矫正坐标, 速度设0, 切换为 HasHit</item>
+///   <item>StartReturn: 开始返回, 切换为 Recalling, 位置由 NetPro 组件坐标更新</item>
+///   <item>OnDestroy: 回收, 进行销毁</item>
+/// </list>
+/// </para>
+/// </summary>
 public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule {
 
 	#region[ISyncModule接口实现]
@@ -37,6 +70,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	public string ModuleName => "ProjectileSync";
 
 	public bool IsEnabled { get; set; } = true;
+
 	public void OnResetMap() {
 		// 远程投射物由本模块创建 需要主动销毁
 		var remoteProjectiles = new List<Projectile>(_remoteProjectileDic.Values);
@@ -48,12 +82,18 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 		_cleanupCountdown = 0;
 
-		foreach (var projectile in remoteProjectiles) if (projectile != null)
-			UnityEngine.Object.Destroy(projectile.gameObject);
+		foreach (var projectile in remoteProjectiles) 
+			if (projectile != null) UnityEngine.Object.Destroy(projectile.gameObject);
 	}
+
+	public void OnChangeMap() {
+		OnResetMap();
+	}
+
 	public void OnLeave() {
 		OnResetMap();
 	}
+
 	public void OnEnd() {
 		OnResetMap();
 	}
@@ -75,16 +115,14 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	private readonly Dictionary<NetworkObjectId, Projectile> _remoteProjectileDic = new();
 
 	/// <summary>
-	/// 远程投射物.
-	///
-	/// 这是判断投射物是否属于本地/远程的唯一集合:
-	/// - 存在: 本地投射物,允许碰撞检测及广播事件.
-	/// - 不存在: 远程投射物,不执行本地碰撞检测.
+	/// 远程投射物集合:
+	/// - 存在: 远程投射物, 不执行本地碰撞检测
+	/// - 不存在: 本地投射物, 允许碰撞检测及广播事件
 	/// </summary>
 	private readonly HashSet<Projectile> _remoteProjectile = new();
 
 	/// <summary>
-	/// 本地中无法靠简单路径模拟可同步的投射物, 需要进行帧更新广播
+	/// 本地无法靠简单路径模拟同步的投射物, 需要进行帧快照广播
 	/// </summary>
 	private readonly HashSet<NetworkedProjectile> _snapshotProjectile = new();
 
@@ -98,7 +136,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// </summary>
 	private byte _cleanupCountdown;
 
-	// 在RPC调用的远程投射物
+	// 在命中效果创建期间记录当前触发的远程投射物
 	private (NetworkObjectId identity, Projectile projectile) _createHitEffectProjectile;
 
 	#endregion
@@ -141,17 +179,17 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		if (!MPCore.CanSync || !IsEnabled) {
 			ResetSweepState();
 		} else {
+			// 空闲阶段: 累加定时器, 等待下一个同步周期到来
 			if (!_isScanning && !_isSweeping) {
 				_snapshotTimer += deltaTime;
 				if (_snapshotTimer >= SNAPSHOT_INTERVAL) {
 					_snapshotTimer = Mathf.Max(0f, _snapshotTimer - SNAPSHOT_INTERVAL);
-					StartNewScanCycle();
+					StartNewScanCycle();// 触发新一轮扫描
 				}
 			}
-			if (_isScanning) StepScan();
-			if (_isSweeping) FlushNextBatch();
+			if (_isScanning) StepScan();// 分帧扫描阶段
+			if (_isSweeping) FlushNextBatch();// 分帧发送阶段
 		}
-
 		if (_remoteProjectileDic.Count == 0 && _remoteProjectile.Count == 0) return;
 		if (_cleanupCountdown > 0) {
 			_cleanupCountdown--;
@@ -161,43 +199,44 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		_cleanupKeys.Clear();
 		foreach (var pair in _remoteProjectileDic) if (pair.Value == null) _cleanupKeys.Add(pair.Key);
 		foreach (var key in _cleanupKeys) _remoteProjectileDic.Remove(key);
-		// 清理远程投射物
 		_remoteProjectile.RemoveWhere(p => p == null);
-		// 重设计数
 		_cleanupCountdown = 10;
 	}
 
+	/// <summary>
+	/// 开启新一轮同步, 拍照缓存当前所有需要更新的投射物
+	/// </summary>
 	private void StartNewScanCycle() {
 		_sweepQueue.Clear();
 		_scanIndex = 0;
 		_localSnapshotCache.Clear();
-
-		foreach (var identity in _snapshotProjectile) {
+		// 添加需更新投射物ID快照
+		foreach (var identity in _snapshotProjectile) 
 			if (identity != null) _localSnapshotCache.Add(identity);
-		}
-
+		
 		if (_localSnapshotCache.Count > 0) _isScanning = true;
 	}
 
+	/// <summary>
+	/// 扫描并收集所有需要更新位置的本地投射物
+	/// </summary>
 	private void StepScan() {
 		int scannedThisFrame = 0;
-
+		// 逐个检查, 检查数量达到上限 _maxScanPerFrame 或 遍历完列表 时停下
 		while (_scanIndex < _localSnapshotCache.Count && scannedThisFrame < _maxScanPerFrame) {
 			var identity = _localSnapshotCache[_scanIndex];
 			_scanIndex++;
 			scannedThisFrame++;
-
+			// 引用失效 || 其他情况的投射物不可用 收集到删除快照
 			if (identity == null || identity.projectile == null || identity.gameObject == null
-				|| !identity.gameObject.activeInHierarchy || identity.IsRemote) {
+				|| !identity.gameObject.activeInHierarchy || identity.IsStateReplica) {
 				_pendingRemoveSnapshots.Add(identity);
 				continue;
 			}
-
-			if (identity.ShouldBroadcastSnapshot && identity.HasMeaningfulChange) {
-				_sweepQueue.Add(identity);
-			}
+			// 变化检测 更新收集
+			if (identity.ShouldBroadcastSnapshot && identity.HasMeaningfulChange) _sweepQueue.Add(identity);
 		}
-
+		// 统一清理本轮检查到的失效对象
 		if (_pendingRemoveSnapshots.Count > 0) {
 			for (int i = 0; i < _pendingRemoveSnapshots.Count; i++) {
 				var invalid = _pendingRemoveSnapshots[i];
@@ -205,11 +244,11 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 			}
 			_pendingRemoveSnapshots.Clear();
 		}
-
+		// 检查是否已扫描完全部投射物
 		if (_scanIndex >= _localSnapshotCache.Count) {
 			_isScanning = false;
 			_localSnapshotCache.Clear();
-
+			// 状态机切换为发送
 			if (_sweepQueue.Count > 0) {
 				_isSweeping = true;
 				_sweepIndex = 0;
@@ -217,25 +256,26 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		}
 	}
 
+	/// <summary>
+	/// 连续分帧打包, 单帧最多打包并发送 _maxSyncPerFrame 个丢弃物品 Transform
+	/// </summary>
 	private void FlushNextBatch() {
 		_batchBuffer.Clear();
-
+		// 截取当前帧能容纳的上限数据
 		while (_sweepIndex < _sweepQueue.Count && _batchBuffer.Count < _maxSyncPerFrame) {
 			var identity = _sweepQueue[_sweepIndex];
 			_sweepIndex++;
-
-			if (identity != null && identity.projectile != null && identity.gameObject != null
-				&& identity.gameObject.activeInHierarchy) {
-				_batchBuffer.Add(identity);
-			}
+			// 跨帧二次有效性校验 (防止在前几帧冲刷期间物品被彻底 Destroy)
+			if (identity != null && identity.projectile != null && identity.gameObject != null 
+				&& identity.gameObject.activeInHierarchy) _batchBuffer.Add(identity);
 		}
-
+		// 广播更新包
 		for (int i = 0; i < _batchBuffer.Count; i++) {
 			var identity = _batchBuffer[i];
 			identity.RememberSyncState();
 			BroadcastMotionSync(identity, isStateTransition: false);
 		}
-
+		// 状态机切换
 		if (_sweepIndex >= _sweepQueue.Count) {
 			_isSweeping = false;
 			_sweepQueue.Clear();
@@ -255,7 +295,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		if (module == null || !module.IsEnabled) return;
 
 		var action = (ProjectileSyncAction)reader.GetByte();
-		if(action != ProjectileSyncAction.MotionSnapshot) MPMain.LogDebug(action.ToString());
+		if (action != ProjectileSyncAction.MotionSnapshot) MPMain.LogDebug(action.ToString());
 		try {
 			switch (action) {
 				case ProjectileSyncAction.Initialize:
@@ -297,15 +337,6 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 	#endregion
 
-	/// 状态机(实际不存在):
-	///		Fly: 飞行, 本地进行物理模拟, 通过信号矫正关键坐标
-	///			每帧通过 ProjectilePhysics 物理更新, 关闭 CollisionCheck 碰撞检测
-	///		Hit: 命中后停止, 并在一定时间后销毁
-	/// 信号:
-	///		Initialize: 初始化创建投射物
-	///		Richochet: 投射物弹射, 矫正坐标
-	///		CreateHitEffect: 投射物命中, 触发效果, 矫正坐标, 速度设0, 切换为Hit
-
 	#region[Projectile 一般投射物]
 
 	#region[Hook 事件接入 接口]
@@ -314,12 +345,10 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 本地投射物 Initialize 完成后调用
 	/// </summary>
 	public void OnInitialize(Projectile projectile) {
-		// 空对象 || 对远程投射物操作中 || 未启用模块 || 不需要同步 || 已经是远程投射物
 		if (projectile == null || ApplyingRemoteState || !IsEnabled
 			|| !MPCore.CanSync || _remoteProjectile.Contains(projectile)) return;
-
-		// 类型派发
 		switch (projectile.GetType().Name) {
+			// 变轨投射物
 			case nameof(Projectile_Homing_Rocket):
 			case nameof(Projectile_Homing):
 			case nameof(Projectile_Boomerang):
@@ -330,8 +359,9 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 				_snapshotProjectile.Add(identity);
 				BroadcastInitialize(projectile);
 				break;
-			case nameof(Projectile_Grapple):// 抓钩使用特殊初始化 需要额外数据绑定手部位置
-				break;
+			// 抓钩由 OnGrappleCreate 处理
+			case nameof(Projectile_Grapple): break;
+			// 普通投射物
 			case nameof(Projectile):
 			default:
 				BroadcastInitialize(projectile);
@@ -342,12 +372,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// <summary>
 	/// 判断是否应该执行原版 CollisionCheck
 	/// </summary>
-	public bool CollisionCheck(Projectile projectile) {
-		// 本地投射物
-		if (!_remoteProjectile.Contains(projectile)) return true;
-		// 非联机情况的远程投射物依然去除碰撞(突然断线)
-		return false;
-	}
+	public bool CollisionCheck(Projectile projectile) => !_remoteProjectile.Contains(projectile);
 
 	/// <summary>
 	/// 反弹回调 本地反弹成功后进行通知
@@ -365,46 +390,46 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		if (projectile == null || ApplyingRemoteState || !IsEnabled
 			|| !MPCore.CanSync || _remoteProjectile.Contains(projectile)) return;
 		BroadcastCreateHitEffect(projectile, ref hit, projectile.customHitEffects.IndexOf(effect));
-		if (projectile is Projectile_ReturnRebar rebar 
+		if (projectile is Projectile_ReturnRebar rebar
 			&& rebar.TryGetComponent<NetworkedProjectile>(out var identity)) {
 			identity.SetState(ProjectileSyncState.HasHit);
 		}
 	}
 
 	/// <summary>
-	/// 投射物效果创建
+	/// 捕获 投射物效果创建对象
 	/// </summary>
 	public void SaveHitEffect(Projectile pro, GameObject go) {
-		// 生成攀爬物,移交模块调用
-		if (go.TryGetComponent<CL_Handhold>(out var handhold)) {
+		if (pro == null || go == null) return;
+		if (go.TryGetComponent<CL_Handhold>(out _)) {
 			if (_remoteProjectile.Contains(pro)) {
-				if (_createHitEffectProjectile.projectile == pro)
-					// 远程投射物 && RPC调用者
+				if (_createHitEffectProjectile.projectile == pro) {
 					ClimbableSyncModule.Instance.RegisterExistingObject(
-						go, _createHitEffectProjectile.identity,isRemote: true, broadcast: false);
+						go, _createHitEffectProjectile.identity, isRemote: true, broadcast: false);
+				}
 			} else {
-				// 本地将已有对象注册为 Climbable
 				ClimbableSyncModule.Instance.RegisterExistingObject(
-					go, new NetworkObjectId(pro.gameObject.GetInstanceID()),isRemote: false, broadcast: false);
+					go, new NetworkObjectId(pro.gameObject.GetInstanceID()), isRemote: false, broadcast: false);
 			}
 		}
 	}
 
 	/// <summary>
-	/// 本地投射物销毁
+	/// 投射物销毁回调
 	/// </summary>
 	public void OnDestroy(NetworkedProjectile identity) {
 		if (identity == null) return;
 		_snapshotProjectile.Remove(identity);
-		// 远程对象销毁: 只清理本地记录,不广播
-		if (identity.IsRemote) {
+		// 远程投射物销毁
+		if (identity.IsStateReplica) {
 			_remoteProjectileDic.Remove(identity.NetworkId);
 			if (identity.projectile != null) _remoteProjectile.Remove(identity.projectile);
 			return;
 		}
-
-		if (identity.IsRemote || ApplyingRemoteState || !IsEnabled
-			|| !MPCore.CanSync || _remoteProjectile.Contains(identity.projectile)) return;
+		// 非同步情况
+		if (ApplyingRemoteState || !IsEnabled || !MPCore.CanSync
+			|| (identity.projectile != null && _remoteProjectile.Contains(identity.projectile))) return;
+		// 本地投射物销毁广播
 		BroadcastOnDestroy(identity);
 	}
 
@@ -417,9 +442,8 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 		var dropObj = clone.GetDropObject(true);
 		if (dropObj == null) return;
-		// 先通知掉落物模块创建同步对象
+
 		DroppedItemModule.Instance?.NotifyLocalDrop(dropObj);
-		// 通知其他客户端结束对应的远程投射物
 		BroadcastParentHitItem(projectile);
 	}
 
@@ -458,7 +482,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 广播创建效果终止碰撞
 	/// 接收函数: <see cref="HandleCreateHitEffect"/>
 	/// </summary>
-	private void BroadcastCreateHitEffect(Projectile projectile, ref RaycastHit hit,int effectIndex) {
+	private void BroadcastCreateHitEffect(Projectile projectile, ref RaycastHit hit, int effectIndex) {
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
 		writer.Put((byte)ProjectileSyncAction.CreateHitEffect);
 		writer.Put(projectile.gameObject.GetInstanceID());
@@ -511,7 +535,6 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		var key = new NetworkObjectId(senderId, data.uniqueId);
 		// 防止重复初始化
 		if (_remoteProjectileDic.TryGetValue(key, out var existing)) {
-			// 对象存在, 重设初始化
 			if (existing != null) return;
 			_remoteProjectileDic.Remove(key);
 		}
@@ -525,20 +548,18 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		bool previousApplyingState = ApplyingRemoteState;
 		ApplyingRemoteState = true;
 		try {
+			// 状态更新
 			var projectile = UnityEngine.Object.Instantiate(template, data.position, data.rotation);
-			// 恢复原版物理参数
 			projectile.gravity = data.gravity;
 			projectile.airResistance = data.airResistance;
 			projectile.SetVelocityMultiplier(data.velocityMultiplier);
 			projectile.lifetime = data.lifetime;
-			// direction 使用零向量,随后直接恢复实际 velocity
 			projectile.Initialize(Vector3.zero);
 			velocityField(projectile) = data.velocity;
-			// SphereCast 的上一帧位置必须与初始位置一致
 			projectile.lastPos = data.position;
+			// 字典记录
 			_remoteProjectile.Add(projectile);
 			_remoteProjectileDic[key] = projectile;
-
 			// 特化处理
 			if (projectile is Projectile_ReturnRebar or Projectile_Boomerang or Projectile_Homing) {
 				var identity = projectile.gameObject.AddComponent<NetworkedProjectile>();
@@ -546,7 +567,6 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 					_remoteProjectile.Remove(projectile);
 					_remoteProjectileDic.Remove(key);
 					UnityEngine.Object.Destroy(projectile.gameObject);
-					return;
 				}
 			}
 		} finally {
@@ -555,7 +575,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	}
 
 	/// <summary>
-	/// 接收投射物方向变换, 重设 位置 角度 速度
+	/// 接收投射物方向变换, 状态更新 位置 角度 速度
 	/// 发送函数: <see cref="BroadcastRicochet"/>
 	/// </summary>
 	private void HandleRicochet(IDType senderId, DataReader reader) {
@@ -567,11 +587,10 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		// 查找对应投射物
 		var key = new NetworkObjectId(senderId, uniqueId);
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null) return;
-		// 重设数据
+		// 状态更新
 		projectile.transform.SetPositionAndRotation(position, rotation);
 		velocityField(projectile) = velocity;
 		bouncesField(projectile) = bounces;
-		// 避免使用反弹前的位置进行下一次碰撞检测
 		projectile.lastPos = position;
 	}
 
@@ -584,7 +603,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		Vector3 position = reader.GetVector3();
 		Quaternion rotation = reader.GetQuaternion();
 		bool destroyOnHit = reader.GetBool();
-		Vector3 hitPositon = reader.GetVector3();
+		Vector3 hitPosition = reader.GetVector3();
 		Vector3 hitNormal = reader.GetVector3();
 		int effectIndex = reader.GetInt();
 		// 查找对应投射物
@@ -593,35 +612,37 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		// 重设数据
 		projectile.transform.SetPositionAndRotation(position, rotation);
 		projectile.lastPos = position;
-		// 让远程实例停止后续物理模拟
-		Vector3 tracerVelocity = velocityField(projectile);
 		velocityField(projectile) = Vector3.zero;
-		HitEffect effect = null;
 		// 获取命中效果
-		if (effectIndex == -1)
+		HitEffect effect;
+		if (effectIndex == -1) {
 			effect = new HitEffect {
 				hitEffect = projectile.hitEffect,
 				hitType = projectile.hitType,
 				decal = projectile.defaultDecal,
 			};
-		else effect = projectile.customHitEffects[effectIndex];
-		// RPC调用者记录
-		_createHitEffectProjectile = (key, projectile);
+		} else effect = projectile.customHitEffects[effectIndex];
 		// RPC调用
-		RaycastHit hit = default;
-		if (Physics.Raycast(hitPositon + hitNormal * 0.1f, -hitNormal, out var rayHit, 0.5f)) {
-			hit = rayHit;
-		} else {
-			hit.point = hitPositon;
-			hit.normal = hitNormal;
+		_createHitEffectProjectile = (key, projectile);
+		try {
+			RaycastHit hit = default;
+			if (Physics.Raycast(hitPosition + hitNormal * 0.1f, -hitNormal, out var rayHit, 0.5f)) {
+				hit = rayHit;
+			} else {
+				hit.point = hitPosition;
+				hit.normal = hitNormal;
+			}
+			// 特性贴花置空 避免异常导致投射物析构失败
+			if (effect.decal != null && hit.collider == null) effect.decal = null;
+			// 反射调用
+			var del = (Action<RaycastHit, HitEffect>)Delegate.CreateDelegate(
+				typeof(Action<RaycastHit, HitEffect>),
+				projectile,
+				AccessTools.Method(typeof(Projectile), "CreateHitEffect"));
+			del(hit, effect);
+		} finally {
+			_createHitEffectProjectile = default;
 		}
-		// 特性贴花置空 避免异常导致投射物析构失败
-		if (effect.decal != null && hit.collider == null) effect.decal = null;
-		var del = (Action<RaycastHit, HitEffect>)Delegate.CreateDelegate(
-			typeof(Action<RaycastHit, HitEffect>),
-			projectile,// 目标实例
-			AccessTools.Method(typeof(Projectile), "CreateHitEffect"));
-		del(hit, effect);
 	}
 
 	/// <summary>
@@ -648,33 +669,16 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 	#endregion
 
-	/// 状态机:
-	///		Flying: 钻头飞行, 行为类似一般投射物, 手柄留在所有者手部
-	///			每帧通过 ProjectilePhysics 物理更新, NetPro.ScaleTetherTo 将手柄留在手部
-	///			关闭 CollisionCheck 碰撞检测
-	///		HasHit: 钻头命中后停止, 手柄留在所有者手部, 所有者在其本地被拉向钻头
-	///		Recalling: 钻头距离到极限, NetPro.GrappleUpdate 进行回收钻头, 手柄留在所有者手部
-	///		DropHand: 钻头命中后松手, 组件本身更新让手柄向钻头合并, 合并后latched == true, 切换为Attached
-	///		Attached: 钻头和手柄合并结束
-	/// 信号:
-	///		GrappleCreate: 通过额外数据初始化创建投射物
-	///		Richochet: 投射物弹射, 矫正坐标
-	///		CreateHitEffect: 投射物命中, 触发效果, 矫正坐标, 速度设0
-	///		GrappleRecalling: 状态切换为Recalling
-	///		GrappleHasHit: 状态切换为HasHit
-	///		GrappleDropHand: 状态切换为DropHand
-	///		GrappleLatched: 状态切换为Attached, 通知ClimbableSyncModule将其移交控制
-	///		OnDestroy: 钻头回收, 进行销毁
-
 	#region[Grapple 抓钩]
 
 	#region[Hook 事件接入 接口]
 
 	/// <summary>
-	/// 替代OnInitialize确定投射物创建
+	/// 替代 OnInitialize 确定抓钩投射物创建
 	/// </summary>
 	public void OnGrappleCreate(Projectile_Grapple grapple, HandItem_Shoot_Grapple handItem) {
-		if (grapple == null || ApplyingRemoteState || !IsEnabled || !MPCore.CanSync) return;
+		if (grapple == null || ApplyingRemoteState || !IsEnabled
+			|| !MPCore.CanSync || _remoteProjectile.Contains(grapple)) return;
 		if (!grapple.TryGetComponent<NetworkedProjectile>(out var identity))
 			identity = grapple.gameObject.AddComponent<NetworkedProjectile>();
 		identity.InitializeLocal();
@@ -682,7 +686,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	}
 
 	/// <summary>
-	/// 拉回 广播通知NetworkedProjectile进行拉回到手中
+	/// 拉回 广播通知 NetworkedProjectile 进行拉回到手中
 	/// </summary>
 	public void OnGrappleRecalling(Projectile_Grapple grapple, HandItem_Shoot_Grapple handItem) {
 		if (grapple == null || !IsEnabled || !MPCore.CanSync
@@ -691,7 +695,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	}
 
 	/// <summary>
-	/// 命中 广播通知NetworkedProjectile进行命中手柄拖拽钻头停滞
+	/// 命中 广播通知 NetworkedProjectile 进行命中手柄拖拽钻头停滞
 	/// </summary>
 	public void OnGrappleHasHit(Projectile_Grapple grapple, HandItem_Shoot_Grapple handItem) {
 		if (grapple == null || !IsEnabled || !MPCore.CanSync
@@ -700,7 +704,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	}
 
 	/// <summary>
-	/// 命中后松手 广播通知NetworkedProjectile进行命中后松手手柄拖拽
+	/// 命中后松手 广播通知 NetworkedProjectile 进行命中后松手手柄拖拽
 	/// </summary>
 	public void OnGrappleDropHand(Projectile_Grapple grapple, HandItem_Shoot_Grapple handItem) {
 		if (grapple == null || !IsEnabled || !MPCore.CanSync
@@ -709,19 +713,18 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	}
 
 	/// <summary>
-	/// 钻头和手柄合并完成 广播通知NetworkedProjectile强制合并并移交Climbable模块
+	/// 钻头和手柄合并完成 广播通知 NetworkedProjectile 强制合并并移交 Climbable 模块
 	/// </summary>
 	public void OnGrappleLatched(Projectile_Grapple grapple) {
-		if (grapple == null|| !IsEnabled|| !MPCore.CanSync|| _remoteProjectile.Contains(grapple)
-			|| !grapple.TryGetComponent<NetworkedProjectile>(out var identity)|| identity.IsRemote)
+		if (grapple == null || !IsEnabled || !MPCore.CanSync || _remoteProjectile.Contains(grapple)
+			|| !grapple.TryGetComponent<NetworkedProjectile>(out var identity) || identity.IsStateReplica)
 			return;
 		// 本地更新 Projectile 状态
 		identity.SetState(ProjectileSyncState.Attached);
-		// 广播 Latch 转换事件
 		BroadcastGrappleLatched(identity);
 		// 本地将已有对象注册为 Climbable
 		ClimbableSyncModule.Instance.RegisterExistingObject(
-			grapple.gameObject,identity.NetworkId,isRemote: false, broadcast: false);
+			grapple.gameObject, identity.NetworkId, isRemote: false, broadcast: false);
 	}
 
 	#endregion
@@ -748,11 +751,10 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 接收函数: <see cref="HandleGrappleState"/>
 	/// </summary>
 	public void BroadcastGrappleState(NetworkedProjectile identity, ProjectileSyncState state) {
-		var projectile = identity.projectile;
+		var projectile = identity?.projectile;
 		if (projectile == null) return;
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
-
 		writer.Put((byte)ProjectileSyncAction.GrappleState);
 		writer.Put(identity.InstanceId);
 		writer.Put((byte)state);
@@ -768,11 +770,10 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 接收函数: <see cref="HandleGrappleLatched"/>
 	/// </summary>
 	public void BroadcastGrappleLatched(NetworkedProjectile identity) {
-		var projectile = identity.projectile;
+		var projectile = identity?.projectile;
 		if (projectile == null) return;
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
-
 		writer.Put((byte)ProjectileSyncAction.GrappleLatched);
 		writer.Put(identity.InstanceId);
 		writer.Put(projectile.transform.position);
@@ -793,42 +794,37 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		reader.GetOut<ProjectileData>(out var data);
 		byte handIndex = reader.GetByte();
 		var key = new NetworkObjectId(senderId, data.uniqueId);
-		// 防止重复初始化
 		if (_remoteProjectileDic.TryGetValue(key, out var existing)) {
-			// 对象存在, 重设初始化
 			if (existing != null) return;
 			_remoteProjectileDic.Remove(key);
 		}
-		// 获取预制体
 		var prefab = MPAssetManager.GetProjectilePrefab(data.prefabName);
-		if (prefab == null || !prefab.TryGetComponent<Projectile_Grapple>(out var template)) {
+		if (prefab == null || !prefab.TryGetComponent<Projectile_Grapple>(out _)) {
 			MPMain.LogError($"[MP ProjectileSync] Projectile prefab not found: {data.prefabName}");
 			return;
 		}
-
-		// 设置标志位
+		// 创建Projectile_Grapple
 		bool previousApplyingState = ApplyingRemoteState;
 		ApplyingRemoteState = true;
 		try {
-			var gameObject = UnityEngine.Object.Instantiate(prefab, data.position, data.rotation);
-			var grapple = gameObject.GetComponent<Projectile_Grapple>();
-			// 恢复原版物理参数
+			var go = UnityEngine.Object.Instantiate(prefab, data.position, data.rotation);
+			var grapple = go.GetComponent<Projectile_Grapple>();
 			grapple.gravity = data.gravity;
 			grapple.airResistance = data.airResistance;
 			grapple.SetVelocityMultiplier(data.velocityMultiplier);
 			grapple.lifetime = data.lifetime;
-			// direction 使用零向量,随后直接恢复实际 velocity
 			grapple.Initialize(Vector3.zero);
 			velocityField(grapple) = data.velocity;
-			// SphereCast 的上一帧位置必须与初始位置一致
 			grapple.lastPos = data.position;
+
 			_remoteProjectile.Add(grapple);
 			_remoteProjectileDic[key] = grapple;
-			// 额外处理组件 设置生命周期
+
 			var identity = grapple.gameObject.AddComponent<NetworkedProjectile>();
 			if (!identity.InitializeRemote(senderId, data.uniqueId) || !identity.GrappleInitialize(handIndex)) {
+				_remoteProjectile.Remove(grapple);
+				_remoteProjectileDic.Remove(key);
 				UnityEngine.Object.Destroy(grapple.gameObject);
-				return;
 			}
 		} finally {
 			ApplyingRemoteState = previousApplyingState;
@@ -848,9 +844,8 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		Vector3 velocity = reader.GetVector3();
 
 		var key = new NetworkObjectId(senderId, uniqueId);
-
-		if (!_remoteProjectileDic.TryGetValue(key, out var projectile)|| projectile == null)return;
-		if (!projectile.TryGetComponent<NetworkedProjectile>(out var identity))return;
+		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null) return;
+		if (!projectile.TryGetComponent<NetworkedProjectile>(out var identity)) return;
 
 		projectile.transform.SetPositionAndRotation(position, rotation);
 		projectile.lastPos = position;
@@ -863,53 +858,35 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 接收抓钩锁定同步包, 将已有投射物校正位置并移交给 ClimbableSyncModule 接管
 	/// 发送函数: <see cref="BroadcastGrappleLatched"/>
 	/// </summary>
-	private void HandleGrappleLatched(IDType senderId,DataReader reader) {
+	private void HandleGrappleLatched(IDType senderId, DataReader reader) {
 		int uniqueId = reader.GetInt();
 		Vector3 position = reader.GetVector3();
 		Quaternion rotation = reader.GetQuaternion();
 
 		var key = new NetworkObjectId(senderId, uniqueId);
-
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null
 			|| !projectile.TryGetComponent<NetworkedProjectile>(out var identity)) return;
-		// 校正已有 Projectile 的状态
+
 		projectile.transform.SetPositionAndRotation(position, rotation);
 		projectile.lastPos = position;
 		identity.ApplyGrappleState(ProjectileSyncState.Attached);
 		// 将已有 GameObject 注册为 Climbable
 		ClimbableSyncModule.Instance.RegisterExistingObject(
-			projectile.gameObject,identity.NetworkId,isRemote: true, broadcast: false);
+			projectile.gameObject, identity.NetworkId, isRemote: true, broadcast: false);
 	}
 
 	#endregion
 
 	#endregion
-
-	/// 状态机:
-	///		Flying: 飞行, 本地进行物理模拟, 通过信号矫正关键坐标
-	///			每帧通过 ProjectilePhysics 物理更新, 关闭 CollisionCheck 碰撞检测, 关闭 ReturnUpdate
-	///		HasHit: 命中后停止, 设置hasHitSurface, 所有者进行低频坐标更新
-	///		Recalling: 回收, 所有者进行坐标更新
-	/// 信号:
-	///		Initialize: 初始化创建矛
-	///		Richochet: 矛弹射, 矫正坐标
-	///		CreateHitEffect: 矛命中, 触发效果, 矫正坐标, 速度设0, 切换为HasHit
-	///		StartReturn: 矛开始返回, 切换为Recalling, 位置由NetPro组件坐标更新
-	///		OnDestroy: 矛回收, 进行销毁
 
 	#region[Rebar 矛]
 
 	#region[Hook 事件接入 接口]
 
-	public bool RebarReturnUpdate(Projectile_ReturnRebar rebar) {
-		// 本地对象继续执行原版 ReturnUpdate
-		if (!_remoteProjectile.Contains(rebar)) return true;
-		// 远端不执行 Owner 的召回逻辑
-		return false;
-	}
-
+	public bool RebarReturnUpdate(Projectile_ReturnRebar rebar) => !_remoteProjectile.Contains(rebar);
+	
 	public void OnRebarStartReturn(Projectile_ReturnRebar rebar) {
-		if (rebar == null || ApplyingRemoteState || !IsEnabled|| !MPCore.CanSync 
+		if (rebar == null || ApplyingRemoteState || !IsEnabled || !MPCore.CanSync
 			|| _remoteProjectile.Contains(rebar)
 			|| !rebar.TryGetComponent<NetworkedProjectile>(out var identity)) return;
 		identity.SetState(ProjectileSyncState.Recalling);
@@ -923,10 +900,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 	#region[Hook 事件接入 接口]
 
-	public bool BoomerangReturnUpdate(Projectile_Boomerang boomerang) {
-		// 本地对象继续执行原版 ReturnUpdate；远端跳过本地相机/回收逻辑
-		return !_remoteProjectile.Contains(boomerang);
-	}
+	public bool BoomerangReturnUpdate(Projectile_Boomerang boomerang) => !_remoteProjectile.Contains(boomerang);
 
 	public void OnBoomerangStartReturn(Projectile_Boomerang boomerang) {
 		if (boomerang == null || ApplyingRemoteState || !IsEnabled || !MPCore.CanSync
@@ -947,19 +921,18 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 广播状态切换或位置快照 (状态转移走 Reliable, 快照走 Unreliable)
 	/// 接收函数: <see cref="HandleMotionSync"/>
 	/// </summary>
-	public void BroadcastMotionSync(NetworkedProjectile identity,bool isStateTransition) {
-		if (identity == null || identity.IsRemote) return;
+	public void BroadcastMotionSync(NetworkedProjectile identity, bool isStateTransition) {
+		if (identity == null || !identity.IsStateAuthority) return;
 
 		var projectile = identity.projectile;
 		if (projectile == null) return;
 
 		uint sequence = identity.NextSequence();
 
-		var action = isStateTransition? ProjectileSyncAction.MotionState: ProjectileSyncAction.MotionSnapshot;
-		var sendType = isStateTransition? SendType.Reliable: SendType.Unreliable;
+		var action = isStateTransition ? ProjectileSyncAction.MotionState : ProjectileSyncAction.MotionSnapshot;
+		var sendType = isStateTransition ? SendType.Reliable : SendType.Unreliable;
 
-		var writer = GetWriter(MPSteamworks.UserSteamId,MPProtocol.BroadcastId,PacketType.ProjectileSync);
-
+		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
 		writer.Put((byte)action);
 		writer.Put(identity.InstanceId);
 		writer.Put(sequence);
@@ -990,7 +963,6 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		Vector3 velocity = reader.GetVector3();
 
 		var key = new NetworkObjectId(senderId, uniqueId);
-
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile)
 			|| projectile == null
 			|| !projectile.TryGetComponent<NetworkedProjectile>(out var identity))
@@ -1006,9 +978,9 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	#region[工具函数]
 
 	private void DestroyRemoteProjectile(NetworkObjectId key) {
-		if (!_remoteProjectileDic.TryGetValue(key, out var projectile))return;
+		if (!_remoteProjectileDic.TryGetValue(key, out var projectile)) return;
 		_remoteProjectileDic.Remove(key);
-		if (projectile == null)return;
+		if (projectile == null) return;
 		_remoteProjectile.Remove(projectile);
 		UnityEngine.Object.Destroy(projectile.gameObject);
 	}

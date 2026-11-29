@@ -188,7 +188,7 @@ public class RemotePlayer : GameEntity {
 		// 伤害值 <= 0 不造成伤害
 		if (info.amount <= 0) return;
 		info.tags.Add(MPKeys.REMOTE_ENEMY_DAMAGE_TAG);
-		info.tags.Add("NetEnemyId:" + identity.networkId);
+		info.tags.Add("NetEnemyId:" + identity.NetworkId);
 		// 发送伤害通知事件
 		EventBusGame.NotifyPlayerDamage(playerId, info);
 	}
@@ -225,7 +225,7 @@ public class RemotePlayer : GameEntity {
 	private void AddEnemyForce(Vector3 force, string source, GameEntity sourceEntity) {
 		// 不是远程生物 || 没有所有权
 		if (!sourceEntity.TryGetComponent<NetworkedGameEntity>(out var identity) || !identity.IsOwnedByMe) return;
-		source = "NetEnemyId:" + identity.networkId;
+		source = "NetEnemyId:" + identity.NetworkId;
 		// 发送冲击力通知事件
 		EventBusGame.NotifyPlayerAddForce(playerId, force, source);
 	}

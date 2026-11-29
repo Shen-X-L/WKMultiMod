@@ -87,7 +87,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 		TargetComponent.targetScanMask.value |= 1 << 15;
 		AddTag(ref TargetComponent.targetScanTags, MPKeys.REMOTE_PLAYER_TAG);
-		AddTag(ref TargetComponent.targetIgnoreTags, $"Ignore:{Identity.networkId}");
+		AddTag(ref TargetComponent.targetIgnoreTags, $"Ignore:{Identity.NetworkId}");
 	}
 
 	private static void AddTag(ref string[] tags, string tag) {
@@ -184,7 +184,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 			remotePlayer = prop.remoteEntity;
 		else return;
 		// 设置不被锁定标志位, 然后清空当前目标
-		string removeTag = $"Ignore:{Identity.networkId}";
+		string removeTag = $"Ignore:{Identity.NetworkId}";
 		remotePlayer.container.AddTags(removeTag);
 		TargetComponent.target.Clear();
 		Identity.AIEntity?.target = null;
@@ -219,7 +219,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	private void IdentitySync(IDType targetId, TargetMessage message) {
 		EnemySyncModule.Instance.SendCustomFeature(
-			targetId,Identity.networkId,CustomIndex,
+			targetId,Identity.NetworkId,CustomIndex,
 			writer => writer.Put((byte)message),
 			needReply: message == TargetMessage.Acquire
 		);

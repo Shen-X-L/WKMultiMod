@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Runtime.CompilerServices;
 using UnityEngine.SocialPlatforms.Impl;
+using WKMPMod.Data;
 using WKMPMod.NetWork;
 
 
@@ -12,7 +13,7 @@ public enum NetworkOwnership : byte {
 	Remote	// 其他人是所有者
 }
 
-public readonly struct NetworkObjectId : IEquatable<NetworkObjectId> {
+public readonly struct NetworkObjectId : IEquatable<NetworkObjectId> , INetworkSerializable<NetworkObjectId> {
 	public readonly IDType OwnerId;
 	public readonly int InstanceId;
 	public readonly NetworkOwnership Ownership;
@@ -67,6 +68,18 @@ public readonly struct NetworkObjectId : IEquatable<NetworkObjectId> {
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public static bool operator !=(NetworkObjectId left, NetworkObjectId right)
 		=> left.InstanceId != right.InstanceId || left.OwnerId != right.OwnerId;
+
+	public void Serialize(DataWriter writer) {
+		writer.Put((ulong)OwnerId);
+		writer.Put(InstanceId);
+	}
+
+	public NetworkObjectId Deserialize(DataReader reader) {
+		IDType ownerId = reader.GetULong();
+		int instanceId = reader.GetInt();
+
+		return new NetworkObjectId(ownerId, instanceId);
+	}
 }
 
 public interface INetworkedObject {

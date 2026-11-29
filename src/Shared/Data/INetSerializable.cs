@@ -1,6 +1,6 @@
 ﻿namespace WKMPMod.Data;
 
-public interface INetworkSerializable {
+public interface INetworkSerializable<T> {
 	void Serialize(DataWriter writer);
-	void Deserialize(DataReader reader);
+	T Deserialize(DataReader reader);
 }

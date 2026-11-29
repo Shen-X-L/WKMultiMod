@@ -8,7 +8,7 @@ namespace WKMPMod.Components;
 /// <summary>
 /// 可攀爬物体的持久化数据结构 (脱离 MonoBehaviour 独立存在)
 /// </summary>
-public struct ClimbableData : INetworkSerializable {
+public struct ClimbableData : INetworkSerializable<ClimbableData> {
 	public NetworkObjectId NetworkId;
 	public string prefabKey;
 
@@ -38,7 +38,7 @@ public struct ClimbableData : INetworkSerializable {
 		writer.Put(secure);
 	}
 
-	public void Deserialize(DataReader reader) {
+	public ClimbableData Deserialize(DataReader reader) {
 		var networkId = reader.GetInt();
 		var ownerId = reader.GetULong();
 		this.NetworkId = new NetworkObjectId(ownerId, networkId);
@@ -47,21 +47,33 @@ public struct ClimbableData : INetworkSerializable {
 		this.rotation = reader.GetQuaternion();
 		this.secureAmount = reader.GetFloat();
 		this.secure = reader.GetBool();
+		return this;
 	}
 }
 
 public class NetworkedClimable : MonoBehaviour {
+
+	#region[网络状态属性]
+
+	public NetworkObjectId NetworkId => data.NetworkId;
+	public IDType OwnerId => data.NetworkId.OwnerId;
+	public int InstanceId => data.NetworkId.InstanceId;
+	public NetworkOwnership Ownership => data.NetworkId.Ownership;
+	public bool HasOwner => Ownership != NetworkOwnership.None;
+	public bool IsOwnedByMe => Ownership == NetworkOwnership.Local;
+	public bool IsOwnedByOther => Ownership == NetworkOwnership.Remote;
+
+	public bool IsStateAuthority => IsOwnedByMe;
+	public bool IsStateReplica => IsOwnedByOther;
+
+	#endregion
+
 	private const float POSITION_EPSILON_SQR = 0.0004f;       // 位置变化阈值平方
 	private const float ROTATION_EPSILON = 0.5f;             // 旋转变化阈值 (度)
 	private const float SECURE_AMOUNT_EPSILON = 0.01f;        // 加固值变化阈值
 	// 引用
 	public ClimbableData data = new();
 	public CL_Handhold Handhold { get; private set; }
-	// 访问简化属性
-	public NetworkObjectId NetworkId => data.NetworkId;
-	public IDType OwnerId => data.NetworkId.OwnerId;
-	public int InstanceId => data.NetworkId.InstanceId;
-	public bool IsValid => data.NetworkId.InstanceId != 0;
 
 	#region[Unity生命周期]
 

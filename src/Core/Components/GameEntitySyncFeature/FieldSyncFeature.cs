@@ -29,9 +29,9 @@ public class FieldSyncFeature<T, F> : IStateSyncFeature {
 		if (type == typeof(Vector3)) return (writer, val) => writer.Put((Vector3)(object)val!);
 		if (type == typeof(Quaternion)) return (writer, val) => writer.Put((Quaternion)(object)val!);
 		// 实现了 INetworkSerializable 的自定义类型
-		if (typeof(INetworkSerializable).IsAssignableFrom(type)) {
+		if (typeof(INetworkSerializable<F>).IsAssignableFrom(type)) {
 			return (writer, val) => {
-				if (val is INetworkSerializable netObj) netObj.Serialize(writer);
+				if (val is INetworkSerializable<F> netObj) netObj.Serialize(writer);
 			};
 		}
 		throw new NotSupportedException($"FieldSyncFeature<T, F> does not support serializing type: {type.Name}");
@@ -46,10 +46,10 @@ public class FieldSyncFeature<T, F> : IStateSyncFeature {
 		if (type == typeof(Vector3)) return reader => (F)(object)reader.GetVector3();
 		if (type == typeof(Quaternion)) return reader => (F)(object)reader.GetQuaternion();
 		// 实现了 INetworkSerializable 的自定义类型
-		if (typeof(INetworkSerializable).IsAssignableFrom(type)) {
+		if (typeof(INetworkSerializable<F>).IsAssignableFrom(type)) {
 			return reader => {
 				F instance = Activator.CreateInstance<F>();
-				if (instance is INetworkSerializable netObj) netObj.Deserialize(reader);
+				if (instance is INetworkSerializable<F> netObj) netObj.Deserialize(reader);
 				return instance;
 			};
 		}

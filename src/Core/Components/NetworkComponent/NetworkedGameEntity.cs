@@ -21,20 +21,19 @@ public enum EntityType {
 #endregion
 
 public class NetworkedGameEntity : MonoBehaviour {
-	#region[网络标签与身份判断]
 
-	public ulong networkId;
-	// 默认为无主状态 (0 或特定的无效 ID)
-	public IDType CurrentOwnerId { 
-		get => _currentOwnerId; 
-		set {
-			_currentOwnerId = value; 
-			IsOwnedByMe = value == MPSteamworks.UserSteamId; 
-		} }
-	private IDType _currentOwnerId = 0;
-	// 便捷判断属性
-	public bool HasOwner => _currentOwnerId != 0;
-	public bool IsOwnedByMe { get; private set; } = false;
+	#region[网络状态属性]
+
+	public NetworkObjectId NetworkId { get; private set; }
+	public IDType OwnerId => NetworkId.OwnerId;
+	public int InstanceId => NetworkId.InstanceId;
+	public NetworkOwnership Ownership => NetworkId.Ownership;
+	public bool HasOwner => Ownership != NetworkOwnership.None;
+	public bool IsOwnedByMe => Ownership == NetworkOwnership.Local;
+	public bool IsOwnedByOther => Ownership == NetworkOwnership.Remote;
+
+	public bool IsStateAuthority => IsOwnedByMe;
+	public bool IsStateReplica => IsOwnedByOther;
 
 	#endregion
 
@@ -47,9 +46,11 @@ public class NetworkedGameEntity : MonoBehaviour {
 
 	public EntityType Type { get; private set; }
 
+	private bool _featuresInitialized;
+
 	#endregion
 
-	#region [网络接管与模块管理]
+	#region [网络更新与模块管理]
 
 	private const float TIMEOUT_DURATION = 2.0f; // 2 秒未收到任何网络包则超时
 	private float _lastDataRecvTime;
@@ -129,14 +130,36 @@ public class NetworkedGameEntity : MonoBehaviour {
 
 	#endregion
 
+	#region[身份管理API]
+
+	/// <summary>
+	/// 内聚更新网络身份与归属状态
+	/// </summary>
+	public void SetNetworkId(NetworkObjectId networkId) {
+		if (NetworkId.Equals(networkId)) return;
+		NetworkId = networkId;
+
+		if (IsOwnedByMe && IsNetworkControlled) SetNetworkControl(false);
+	}
+
+	/// <summary>
+	/// 更新当前实体的所有者 ID（保留原有 InstanceId 或由模块传入完整 NetworkObjectId）
+	/// </summary>
+	public void SetOwner(IDType newOwnerId) {
+		var updated = new NetworkObjectId(newOwnerId, InstanceId);
+		SetNetworkId(updated);
+	}
+
+	#endregion
+
 	#region [模块化注册]
 
 	/// <summary>
 	/// 初始化并自动注册各子模块 Feature
 	/// </summary>
-	public void Initialize(ulong id) {
-		networkId = id;
-
+	public void InitializeFeatures() {
+		if (_featuresInitialized) return;
+		_featuresInitialized = true;
 		ClearAllFeatures();
 		// 根 Transform 与血量同步
 		RegisterFeature(new RootTransformSyncFeature(this));
@@ -346,10 +369,10 @@ public class NetworkedGameEntity : MonoBehaviour {
 	public string Debug() {
 		return
 			$"GameObjetName: {gameObject.name}, " +
-			$"NetworkId: {networkId}, " +
-			$"OwnerId: {_currentOwnerId}, " +
-			$"HasOwner: {HasOwner}, " +
-			$"IsOwnedByMe: {IsOwnedByMe}, " +
+			$"NetworkId: {NetworkId}, " +
+			$"OwnerId: {OwnerId}, " +
+			$"wnership: {Ownership}, " +
+			$"InstanceId: {InstanceId}, " +
 			$"EntityType: {Type}";
 	}
 

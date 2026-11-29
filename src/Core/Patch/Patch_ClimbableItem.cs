@@ -110,7 +110,7 @@ public class Patch_CL_Handhold_PitonSync {
 	[HarmonyPostfix]
 	public static void Postfix_Interact(CL_Handhold __instance, Clickable.InteractionInfo info) {
 		if (!ClimbableSyncModule.TryGetNetworkIdentity(__instance, out var identity)) return;
-		if (!identity.IsValid) return;
+		if (!identity.IsOwnedByOther) return;
 		ClimbableSyncModule.Instance.OnLocalHandholdGrabbed(identity);
 	}
 
@@ -121,7 +121,7 @@ public class Patch_CL_Handhold_PitonSync {
 	[HarmonyPostfix]
 	public static void Postfix_StopInteract(CL_Handhold __instance, ENT_Player p, ENT_Player.Hand dropHand) {
 		if (!ClimbableSyncModule.TryGetNetworkIdentity(__instance, out var identity)) return;
-		if (!identity.IsValid) return;
+		if (!identity.IsOwnedByOther) return;
 		ClimbableSyncModule.Instance.OnLocalHandholdReleased(identity);
 	}
 

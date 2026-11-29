@@ -1,13 +1,11 @@
-﻿using System;
-using System.Buffers;
+﻿using System.Buffers;
 using System.Buffers.Binary;
-using System.Collections;
-using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
 
 namespace WKMPMod.Data;
 
+// TODO: 使用unsafe原始指针进行填充
 public class DataWriter : IDisposable {
 	#region[原始byte包]
 
@@ -377,7 +375,7 @@ public class DataWriter : IDisposable {
 	#endregion
 
 	#region[写入泛型类型]
-	public DataWriter Put<T>(T obj) where T : INetworkSerializable {
+	public DataWriter Put<T>(T obj) where T : INetworkSerializable<T> {
 		obj.Serialize(this);
 		return this;
 	}
@@ -385,22 +383,18 @@ public class DataWriter : IDisposable {
 	/// <summary>
 	/// 适用于大的 struct, 避免克隆开销
 	/// </summary>
-	public DataWriter PutIn<T>(in T obj) where T : struct, INetworkSerializable {
+	public DataWriter PutIn<T>(in T obj) where T : struct, INetworkSerializable<T> {
 		obj.Serialize(this);
 		return this;
 	}
 
-	public DataWriter Put<T>(IReadOnlyList<T> list) where T : INetworkSerializable {
+	public DataWriter Put<T>(IReadOnlyList<T> list) where T : INetworkSerializable<T> {
 		if (list == null || list.Count == 0) {
 			Put(0);
 			return this;
 		}
 		Put(list.Count);
-
-		foreach (var x in list) {
-			x.Serialize(this); // 调已有基础序列化
-		}
-
+		foreach (var x in list) x.Serialize(this); // 调已有基础序列化
 		return this;
 	}
 
