@@ -143,8 +143,8 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 			writer.Put(origin);
 			body?.Invoke(writer);
 		}
-		if (_net.IsOwnedByMe) EnemySyncModule.Instance.BroadcastCustomFeature(_net.networkId, CustomIndex, Write);
-		else if (_net.HasOwner) EnemySyncModule.Instance.SendCustomFeature(_net.CurrentOwnerId, _net.networkId, CustomIndex, Write);
+		if (_net.IsOwnedByMe) EnemySyncModule.Instance.BroadcastCustomFeature(_net.InstanceId, CustomIndex, Write);
+		else if (_net.HasOwner) EnemySyncModule.Instance.SendCustomFeature(_net.OwnerId, _net.InstanceId, CustomIndex, Write);
 	}
 
 	#endregion
@@ -178,7 +178,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	public void OnRetract(byte index, bool heldLocalPlayer, bool forced) {
 		if (_applying) return;
 		bool released = _heldHere.Remove(index) || heldLocalPlayer;// 断开前是抓住玩家
-		forced = _heldByRemote.Remove(index));// 断开前是抓住别人
+		forced = _heldByRemote.Remove(index);// 断开前是抓住别人
 		bool releaseAll = forced || released;// 抹除了不同状态? 为什么?
 		Send(Message.Retract, index, MPSteamworks.UserSteamId, w => w.Put(releaseAll));
 	}
@@ -313,7 +313,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 
 		// 所有者: 转发给其他订阅者 (发送者会按 origin 忽略)
 		if (_net.IsOwnedByMe && senderId != MPSteamworks.UserSteamId) {
-			EnemySyncModule.Instance.BroadcastCustomFeature(_net.networkId, CustomIndex, w => {
+			EnemySyncModule.Instance.BroadcastCustomFeature(_net.InstanceId, CustomIndex, w => {
 				w.Put((byte)message);
 				w.Put(index);
 				w.Put(origin);
