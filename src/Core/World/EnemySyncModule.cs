@@ -150,6 +150,7 @@ public enum EnemySyncAction : byte {
 	CustomFeature = 14,        // 自定义模块同步消息
 	CustomFeatureReply = 15,   // 自定义模块失败回复
 	InitialStateBatch = 16,    // 初始完整状态包: 所有者向新订阅者发送初始状态
+	OwnerTransfer = 17,        // 所有权转交: 当前所有者请求主机把实体交给指定玩家 (实体同步实验模式: 追人的怪交给最近的玩家)
 }
 
 #endregion
@@ -436,6 +437,9 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 				case EnemySyncAction.InitialStateBatch:
 					module.HandleInitialStateBatch(senderId, reader);
 					break;
+				case EnemySyncAction.OwnerTransfer:
+					module.HandleOwnerTransfer(senderId, reader);
+					break;
 				default:
 					MPMain.LogWarning($"[MP EnemySync] Unknown action: {action}");
 					break;
@@ -496,8 +500,10 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		// 1. 空闲阶段: 累加定时器, 等待下一个同步周期到来
 		if (!_isScanning && !_isSweeping) {
 			_timer += deltaTime;
-			if (_timer >= _syncInterval) {
-				_timer = Mathf.Max(0f, _timer - _syncInterval);
+			// 实体同步实验模式: 同步周期至少 10 Hz (近处实体每周期发, 远处由 SnapshotTransformFeature 自行降频)
+			float interval = EntitySync.EntityMode.AtLeastSmooth ? Mathf.Min(_syncInterval, 0.1f) : _syncInterval;
+			if (_timer >= interval) {
+				_timer = Mathf.Max(0f, _timer - interval);
 				StartNewScanCycle();
 			}
 		}
@@ -865,6 +871,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		}
 		_entityOwners.Remove(sceneId);
 		identity.SetOwner(0);
+		// 暂停离开中 (实体同步实验模式): 不申请所有权, 交给还在玩的人
+		if (EntitySync.PauseSync.LocalAway) return;
 		// 没有所有者 || 所有者不在成员列表中 分配所有权
 		if (MPSteamworks.IsHost) {
 			SetEntityOwner(sceneId, MPSteamworks.UserSteamId);
@@ -894,7 +902,9 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			} else {
 				_entityOwners.Remove(sceneId);
 				identity.SetOwner(0);
-				if (MPSteamworks.IsHost) {
+				if (EntitySync.PauseSync.LocalAway) {
+					// 暂停离开中 (实体同步实验模式): 不申请所有权, 交给还在玩的人
+				} else if (MPSteamworks.IsHost) {
 					// 没有所有者 || 所有者不在成员列表中 && 是主机 -> 主机优先自行分配所有权给自己
 					if (SetEntityOwner(sceneId, MPSteamworks.UserSteamId)) localClaims.Add(sceneId);
 				} else {
@@ -1393,6 +1403,42 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 主机接受客机请求成为实体的新所有者
 	/// 发送函数: <see cref="SendOwnerRequest"/>
 	/// </summary>
+	/// <summary>
+	/// 当前所有者把实体转交给指定玩家 (主机直接执行, 客机请求主机执行)
+	/// 接收函数: <see cref="HandleOwnerTransfer"/>
+	/// </summary>
+	public void RequestOwnerTransfer(int sceneId, IDType newOwnerId) {
+		if (!MPCore.CanSync || !IsEnabled || sceneId == 0 || newOwnerId == 0) return;
+		if (MPSteamworks.IsHost) {
+			ApplyOwnerTransfer(MPSteamworks.UserSteamId, sceneId, newOwnerId);
+			return;
+		}
+		var writer = GetWriter(MPSteamworks.UserSteamId, MPSteamworks.Instance.HostSteamId, PacketType.EnemySync);
+		writer.Put((byte)EnemySyncAction.OwnerTransfer);
+		writer.Put(sceneId);
+		writer.Put(newOwnerId);
+		MPSteamworks.Instance.SendToHost(writer, SendType.Reliable);
+	}
+
+	private void HandleOwnerTransfer(IDType senderId, DataReader reader) {
+		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost) return;
+		int sceneId = reader.GetInt();
+		IDType newOwnerId = reader.GetULong();
+		ApplyOwnerTransfer(senderId, sceneId, newOwnerId);
+	}
+
+	/// <summary>
+	/// 主机: 只有当前所有者能转交, 且新所有者必须在房间里
+	/// </summary>
+	private void ApplyOwnerTransfer(IDType requesterId, int sceneId, IDType newOwnerId) {
+		if (!_entityOwners.TryGetValue(sceneId, out var currentOwnerId) || currentOwnerId != requesterId) return;
+		if (newOwnerId != MPSteamworks.UserSteamId && !MPSteamworks.ContainsMemberID(newOwnerId)) return;
+		if (EntitySync.PauseSync.IsAway(newOwnerId)) return;
+		SetEntityOwner(sceneId, newOwnerId);
+		BroadcastOwnerResponse(new[] { sceneId }, newOwnerId);
+		MPMain.LogInfo($"[MP EnemySync] Ownership of {sceneId} transferred {requesterId} -> {newOwnerId}");
+	}
+
 	private void HandleOwnerRequest(IDType senderId, DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost) return;
 		int count = reader.GetInt();

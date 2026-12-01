@@ -162,7 +162,9 @@ public class NetworkedGameEntity : MonoBehaviour {
 		_featuresInitialized = true;
 		ClearAllFeatures();
 		// 根 Transform 与血量同步
-		RegisterFeature(new RootTransformSyncFeature(this));
+		RegisterFeature(EntitySync.EntityMode.AtLeastSmooth
+			? new EntitySync.SnapshotTransformFeature(this)
+			: new RootTransformSyncFeature(this));
 		// AI 目标行为统一由 TargetSyncFeature 管理
 		if (AIEntity != null) {
 			RegisterFeature(new TargetSyncFeature(AIEntity, this));
@@ -191,6 +193,10 @@ public class NetworkedGameEntity : MonoBehaviour {
 				RegisterFeature(new BarnacleTongueSyncFeature(barnacle, this));
 				break;
 		}
+		// 实体同步实验模式 full: 只追本机玩家的怪 (鼠王 / 遗骸) 交给最近的玩家驱动
+		if (EntitySync.EntityMode.Current == EntitySync.EntityMode.Mode.Full
+			&& (Entity is DEN_RatKing || Entity is DEN_Remains_Active))
+			RegisterFeature(new EntitySync.ChaseOwnerFeature(this));
 	}
 
 	// 注册模块
