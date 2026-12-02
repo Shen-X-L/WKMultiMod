@@ -190,7 +190,7 @@ public class SlugcatModelBehaviour : CustomModelBehaviour {
 		= new ItemPoseData(new Vector3(0, 0.3f, 0), Quaternion.Euler(270, 0, 0), Vector3.one, HAND_ROT);
 	#endregion
 
-	private static readonly string[] TintColorProperties = { "_BaseColor", "_Color", "_MainColor" };
+	private static readonly string[] TintColorProperties = { "_Color", "_BaseColor",  "_MainColor" };
 
 	[SerializeField]
 	internal GameObject _gasMask;

@@ -175,6 +175,8 @@ public class NetworkedGameEntity : MonoBehaviour {
 		}
 
 		switch (Entity) {
+			case DEN_BasicDenizen basicDenizen:
+				break;
 			// Phage 特化处理子
 			case DEN_Phage phage:
 				var phageSubTransform = transform.Find("DEN_Phage");
@@ -189,6 +191,9 @@ public class NetworkedGameEntity : MonoBehaviour {
 			// 藤壶 特化处理触手 (附着点、收回、抓人)
 			case DEN_Barnacle barnacle:
 				RegisterFeature(new BarnacleTongueSyncFeature(barnacle, this));
+				break;
+			case DEN_Teeth teeth:
+
 				break;
 		}
 	}

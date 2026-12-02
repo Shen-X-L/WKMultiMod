@@ -7,8 +7,6 @@ using WKMPMod.Core;
 
 namespace WKMPMod.Patch;
 
-
-
 [HarmonyPatch(typeof(UT_SoftParentZone), nameof(UT_SoftParentZone.UpdateMovement))]
 public static class Patch_UT_SoftParentZone_UpdateMovement {
 
@@ -18,13 +16,13 @@ public static class Patch_UT_SoftParentZone_UpdateMovement {
 		// 定位 HashSet<GameEntity>.Contains(GameEntity)
 		var containsMethod = AccessTools.Method(
 			typeof(HashSet<GameEntity>),
-			nameof(HashSet<GameEntity>.Contains),
+			nameof(HashSet<>.Contains),
 			new[] { typeof(GameEntity) }
 		);
 		// 定位 HashSet<GameEntity>.Add(GameEntity)
 		var addMethod = AccessTools.Method(
 			typeof(HashSet<GameEntity>),
-			nameof(HashSet<GameEntity>.Add),
+			nameof(HashSet<>.Add),
 			new[] { typeof(GameEntity) }
 		);
 		// 注入点查找

@@ -10,20 +10,19 @@ namespace WKMPMod.Components;
 
 public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IInitialSyncFeature {
 
-	public enum AnimatorParametersType : byte {
-		Bool = 0,
-		Float = 1,
-		Integer = 2,
-		LayerWeight = 3
-	}
+	#region[内部类]
 
-	public struct ParamChange {
+	private enum AnimatorParametersType : byte { Bool = 0, Float = 1, Integer = 2, LayerWeight = 3 }
+
+	private struct ParamChange {
 		public int id;                  // 参数 Hash 或 Layer 索引
 		public AnimatorParametersType type;
 		public bool boolVal;
 		public float floatVal;
 		public int intVal;
 	}
+
+	#endregion
 
 	#region[查找表]
 

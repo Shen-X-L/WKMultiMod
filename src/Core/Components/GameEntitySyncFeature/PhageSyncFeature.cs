@@ -89,18 +89,18 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 
 	public byte CustomIndex { get; set; }
 	public void HandleCustomMessage(IDType senderId, DataReader reader, bool needReply) {
-		var message = (PhageMessage)reader.GetByte();
+		var message = (Message)reader.GetByte();
 		switch (message) {
-			case PhageMessage.AttackHit:
+			case Message.AttackHit:
 				HandleAttackHit(senderId);
 				break;
-			case PhageMessage.VictimKillTriggered:
+			case Message.VictimKillTriggered:
 				HandleVictimKillTriggered(senderId);
 				break;
-			case PhageMessage.Stun:
+			case Message.Stun:
 				HandleRemoteStun();
 				break;
-			case PhageMessage.StunRecover:
+			case Message.StunRecover:
 				HandleRemoteStunRecover();
 				break;
 			default:
@@ -117,18 +117,19 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 
 	#region[网络消息]
 
-	private enum PhageMessage : byte {
-		AttackHit = 0,
-		VictimKillTriggered = 1,
-		Stun = 2,
-		StunRecover = 3
+	private enum Message : byte {
+		AttackHit = 0,	// 击中玩家 单播 -> 被击中玩家添加perk
+		VictimKillTriggered = 1,	// 玩家被击杀 广播 -> 其他玩家进入动画
+		Stun = 2,	// 噬菌体眩晕 切换状态(红灯)
+		StunRecover = 3	// 噬菌体恢复 切换状态(绿灯)
 	}
 
 	private void SendAttackHit(IDType targetId) {
 		if (_netEntity == null || _phage == null || !_netEntity.IsOwnedByMe) return;
 		EnemySyncModule.Instance.SendCustomFeature(
 			targetId, _netEntity.InstanceId, CustomIndex,
-			writer => { writer.Put((byte)PhageMessage.AttackHit); }, needReply: false);
+			writer => { writer.Put((byte)Message.AttackHit); }, 
+			needReply: false);
 	}
 
 	private void SendStunEvent() {
@@ -136,9 +137,8 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		// 主机触发眩晕, 向所有客户端广播
 		EnemySyncModule.Instance.BroadcastCustomFeature(
 			_netEntity.InstanceId, CustomIndex,
-			writer => writer.Put((byte)PhageMessage.Stun),
-			needReply: false
-		);
+			writer => writer.Put((byte)Message.Stun),
+			needReply: false);
 	}
 
 	private void SendStunRecoverEvent() {
@@ -146,9 +146,8 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		// 主机触发眩晕恢复, 向所有客户端广播
 		EnemySyncModule.Instance.BroadcastCustomFeature(
 			_netEntity.InstanceId, CustomIndex,
-			writer => writer.Put((byte)PhageMessage.StunRecover),
-			needReply: false
-		);
+			writer => writer.Put((byte)Message.StunRecover),
+			needReply: false);
 	}
 
 	/// <summary>
@@ -165,7 +164,7 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 			// 通知 Phage 所有者, 玩家已经进入 Phage 击杀流程	
 			EnemySyncModule.Instance.SendCustomFeature(
 				senderId, _netEntity.InstanceId, CustomIndex,
-				writer => { writer.Put((byte)PhageMessage.VictimKillTriggered); }, needReply: false);
+				writer => { writer.Put((byte)Message.VictimKillTriggered); }, needReply: false);
 			// 本地玩家进入 Phage 击杀流程, 直接调用原版 OnKillPlayer 方法
 			_onKillPlayer(_phage);
 			return;

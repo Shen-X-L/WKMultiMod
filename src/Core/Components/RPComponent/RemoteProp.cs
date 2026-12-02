@@ -77,6 +77,12 @@ public class RemoteProp : CL_Prop, Clickable {
 	public override void TonguePull(Vector3 v) {
 	}
 
+	// 对方受到伤害时调用RemoteEntity结算
+	public override bool Damage(Damageable.DamageInfo info) {
+		remoteEntity.Damage(info);
+		return false;
+	}
+
 	#endregion
 
 	#region[Clickable重写]
@@ -98,16 +104,6 @@ public class RemoteProp : CL_Prop, Clickable {
 		if (MPCore.IsGrabOrHangState == ENT_Player.InteractType.hanging)
 			return MPAssetManager.hangSprite;
 		return null;
-	}
-
-	#endregion
-
-	#region[Hitbox重写]
-
-	// 对方受到伤害时调用RemoteEntity结算
-	public override bool Damage(Damageable.DamageInfo info) {
-		remoteEntity.Damage(info);
-		return false;
 	}
 
 	#endregion

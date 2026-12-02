@@ -13,7 +13,7 @@ public class AIStateSyncFeature : ICustomSyncFeature, IInitialSyncFeature {
 
 	private static readonly AccessTools.FieldRef<AIGameEntity, AIStateComponent> _currentStateField =
 		AccessTools.FieldRefAccess<AIGameEntity, AIStateComponent>("currentState");
-	private static readonly AccessTools.FieldRef<AIGameEntity, Action<string>> _onChangeStateField =
+	public static readonly AccessTools.FieldRef<AIGameEntity, Action<string>> OnChangeStateField =
 		AccessTools.FieldRefAccess<AIGameEntity, Action<string>>("_OnChangeState");
 
 	#endregion
@@ -32,10 +32,10 @@ public class AIStateSyncFeature : ICustomSyncFeature, IInitialSyncFeature {
 		_aiGameEntity = entity;
 		_netEntity = identity;
 		_currentStateName = GetCurrentStateName();
-		_onChangeStateField(entity) += OnStateChanged;
+		OnChangeStateField(entity) += OnChangeState;
 	}
 
-	public void OnStateChanged(string newState) {
+	public void OnChangeState(string newState) {
 		_currentStateName = newState ?? string.Empty;
 		// 只有实体所有者负责广播 AI 状态变化
 		if (_netEntity == null || !_netEntity.IsOwnedByMe)return;
@@ -58,7 +58,7 @@ public class AIStateSyncFeature : ICustomSyncFeature, IInitialSyncFeature {
 
 	public void OnDestroy() {
 		if (_aiGameEntity != null) 
-			_onChangeStateField(_aiGameEntity) -= OnStateChanged;
+			OnChangeStateField(_aiGameEntity) -= OnChangeState;
 
 		_aiGameEntity = null;
 		_netEntity = null;

@@ -70,13 +70,11 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 		// 视线组件修改: 添加图层 15 (Creature) 到 AI 视线检测
 		if (Identity.AIEntity?.sight != null)
 			Identity.AIEntity.sight.sightMask.value |= 1 << 15;
-
 		// 无人机使用自己的 targetTags
 		if (Identity.AIEntity is DEN_Drone drone) {
 			AddTag(ref drone.targetTags, MPKeys.REMOTE_PLAYER_TAG);
 			return;
 		}
-
 		// 气囊使用自己的 explodeTags
 		if (Identity.AIEntity is DEN_Gasbag gasbag) {
 			AddTag(ref gasbag.explodeTags, MPKeys.REMOTE_PLAYER_TAG);
@@ -131,7 +129,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 	public string FeatureId => $"Target";
 	public void OnReset() {
 		if (_lastTargetPlayerId != default && Identity.IsOwnedByMe) {
-			IdentitySync(_lastTargetPlayerId, TargetMessage.Forget);
+			IdentitySync(_lastTargetPlayerId, Message.Forget);
 		}
 		_lastTargetPlayerId = default;
 		_lastTarget = null;
@@ -155,15 +153,15 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	public byte CustomIndex { get; set; }
 	public void HandleCustomMessage(ulong senderId,DataReader reader,bool needReply) {
-		var message = (TargetMessage)reader.GetByte();
+		var message = (Message)reader.GetByte();
 		var player = ENT_Player.GetPlayer();
 		switch (message) {
-			case TargetMessage.Acquire: {
+			case Message.Acquire: {
 				TargetComponent?.SetTarget(player.transform);
 				Identity.AIEntity?.target = player.transform;
 				break;
 			}
-			case TargetMessage.Forget: {
+			case Message.Forget: {
 				// 只清除属于当前实体的目标状态
 				TargetComponent?.target.Clear();
 				Identity.AIEntity?.target = null;
@@ -203,9 +201,9 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	#region[网络消息]
 
-	private enum TargetMessage : byte {
-		Acquire = 0,// 成为锁定目标
-		Forget = 1// 作为旧目标遗忘
+	private enum Message : byte {
+		Acquire = 0,// 主机敌人锁定玩家A 主机单播A -> 成为锁定目标
+		Forget = 1// 主机敌人遗忘 玩家A 主机单播A -> A不成为锁定目标
 	}
 
 	public static void OnCheckForTarget(AITargetComponent component) {
@@ -217,11 +215,11 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 		feature.UpdateTargetState();
 	}
 
-	private void IdentitySync(IDType targetId, TargetMessage message) {
+	private void IdentitySync(IDType targetId, Message message) {
 		EnemySyncModule.Instance.SendCustomFeature(
 			targetId,Identity.InstanceId, CustomIndex,
 			writer => writer.Put((byte)message),
-			needReply: message == TargetMessage.Acquire
+			needReply: message == Message.Acquire
 		);
 	}
 
@@ -243,14 +241,14 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 		// 旧玩家目标存在, 发送遗忘
 		if (_lastTargetPlayerId != default) {
 			// 发送遗忘
-			IdentitySync(_lastTargetPlayerId, TargetMessage.Forget);
+			IdentitySync(_lastTargetPlayerId, Message.Forget);
 			_lastTargetPlayerId = default;
 		}
 		// 有新玩家目标
 		if (hasNewTarget) {
 			// 发送锁定
 			_lastTargetPlayerId = currentTargetId;
-			IdentitySync(currentTargetId, TargetMessage.Acquire);
+			IdentitySync(currentTargetId, Message.Acquire);
 		}
 	}
 

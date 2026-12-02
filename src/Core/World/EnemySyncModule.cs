@@ -205,8 +205,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 	public void OnChangeMap() {
 		_diedEntities.Clear();
-		if (WorldSyncManager.Instance != null) 
-			foreach (var coroutine in _snapshotSyncRoutines.Values) 
+		if (WorldSyncManager.Instance != null)
+			foreach (var coroutine in _snapshotSyncRoutines.Values)
 				if (coroutine != null) WorldSyncManager.Instance.StopCoroutine(coroutine);
 		_snapshotSyncRoutines.Clear();
 		ResetState();
@@ -445,6 +445,18 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		}
 	}
 
+	/// <summary>
+	/// 查询实体订阅者
+	/// </summary>
+	public bool TryGetSubscribers(int instanceId, out IReadOnlyList<IDType> subscribers) {
+		if (!_entitySubscribers.TryGetValue(instanceId, out var subscribersSet)) {
+			subscribers = null;
+			return false;
+		}
+		subscribers = subscribersSet.ToArray();
+		return true;
+	}
+
 	#endregion
 
 	#region[分帧同步]
@@ -471,7 +483,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		}
 
 		if (_pendingKills.Count > 0) {
-			foreach (var (entity, type) in _pendingKills) 
+			foreach (var (entity, type) in _pendingKills)
 				if (entity != null && !entity.dead) entity.Kill(type);
 			_pendingKills.Clear();
 		}
@@ -496,7 +508,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		_localKeysCache.Clear();
 		_groupManager.Clear();
 
-		foreach (var kvp in _entitySubscribers) 
+		foreach (var kvp in _entitySubscribers)
 			if (kvp.Value != null && kvp.Value.Count > 0) _localKeysCache.Add(kvp.Key);
 		if (_localKeysCache.Count > 0) _isScanning = true;
 	}
@@ -531,7 +543,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			_localKeysCache.Clear();
 
 			_activeGroupKeys.Clear();
-			foreach (var kvp in _groupManager) 
+			foreach (var kvp in _groupManager)
 				if (kvp.Value != null && kvp.Value.Count > 0) _activeGroupKeys.Add(kvp.Key);
 
 			if (_activeGroupKeys.Count > 0) {
@@ -708,7 +720,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		// 存在重复ID生物 线性偏移hash
 		while (enemies.ContainsKey(sceneId)) sceneId++;
 		// 设置当前所有者
-		IDType ownerId = _entityOwners.GetValueOrDefault(sceneId,(IDType)0);
+		IDType ownerId = _entityOwners.GetValueOrDefault(sceneId, (IDType)0);
 		identity.SetNetworkId(new NetworkObjectId(ownerId, sceneId));
 
 		if (_diedEntities.TryGetValue(sceneId, out var diedType)) {
@@ -860,7 +872,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (!IsEnabled || identities == null || identities.Count == 0) return;
 
 		var ownerRequests = RentList<int>();        // 所有权请求列表
-		var localClaims = RentList<int>();			// 主机自行分配所有权
+		var localClaims = RentList<int>();          // 主机自行分配所有权
 		var subscriptionsByOwner = RentDictionary<IDType, List<int>>();     // 订阅请求列表
 
 		foreach (var identity in identities) {
@@ -978,7 +990,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		foreach (int sceneId in emptySubscriberIds)
 			_entitySubscribers.Remove(sceneId);
 		// 清理该玩家尚未确认的待处理订阅
-		foreach (var pending in _pendingSubscriptions.Values) 
+		foreach (var pending in _pendingSubscriptions.Values)
 			pending.RemoveAll(id => id == friend.Id);
 	}
 
@@ -1039,7 +1051,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		}
 
 		ReadOnlySpan<IDType> span = subGroup.Span;
-		for (int i = 0; i < span.Length; i++) 
+		for (int i = 0; i < span.Length; i++)
 			MPSteamworks.Instance.SendToPeer(span[i], writer, SendType.Unreliable | SendType.NoNagle);
 	}
 
@@ -1630,7 +1642,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		// 检查 "Creature" 标签
 		var tagger = entity.GetComponent<ObjectTagger>();
 		if (tagger != null && tagger.tags.Contains(MPKeys.CREATURE_TAGGER)) return true; // CREATURE_TAGGER (生物标签)
-		// 检查命名约定
+																						 // 检查命名约定
 		var rootName = entity.name;
 		return rootName.StartsWith("Denizen_", StringComparison.OrdinalIgnoreCase)
 			|| rootName.StartsWith("DEN_", StringComparison.OrdinalIgnoreCase);

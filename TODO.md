@@ -1,5 +1,9 @@
 DEN_Teeth隐藏disableAI
 
+Teeth的targetComponent存在 但是没有配置
+Teeth AIC_Teeth_Chase.Execute.Damage HOOK 远程发送
+索敌是否要协同TargetSyncFeature模块?
+
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation
 ENV_BearTrap
@@ -18,6 +22,8 @@ DEN_RatKing
 僵尸索敌坐标错误
 
 HUNTER在场景切换后ID不一致(记录hunter生命周期触发) TEETH无法同步 NEST中部分生物的ID无法一致(僵尸)
+
+所有者管理生物过长时间没有动作,建议重新裁决新所有者
 
 借鉴 https://github.com/MirrorNetworking/Mirror/blob/master/Assets/Mirror/Core/NetworkWriter.cs 改进DataWriter显示重载
 比如使用*(T*)ptr = value; 直接写入内存

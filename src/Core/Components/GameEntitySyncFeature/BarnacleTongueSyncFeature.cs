@@ -1,5 +1,6 @@
 using HarmonyLib;
 using System.Collections.Generic;
+using System.ComponentModel;
 using UnityEngine;
 using WKMPMod.Core;
 using WKMPMod.Data;
@@ -21,6 +22,7 @@ namespace WKMPMod.Components;
 /// 非所有者的消息先发给所有者, 由所有者转发给订阅者; 没有所有者时保持原版.
 /// </summary>
 public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature {
+
 	#region[反射与查找表]
 
 	internal static readonly AccessTools.FieldRef<Barnacle_Tongue_Core, Barnacle_Tongue_Interface_Module_Basic> Interface =
@@ -70,8 +72,12 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 
 	private enum Message : byte { Extend = 0, Retract = 1, Grab = 2 }
 
+	#region[字段和属性]
+
 	private const float MAX_REMOTE_HOLD = 60f;
 	private const float REST_SNAP = 0.005f;
+
+	#region[运行时状态]
 
 	private readonly DEN_Barnacle _barnacle;
 	private readonly NetworkedGameEntity _net;
@@ -82,7 +88,9 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	// 是否在应用状态
 	private static bool _applying;
 
-	public bool IsOwner => _net.IsOwnedByMe;
+	#endregion
+
+	#endregion
 
 	public BarnacleTongueSyncFeature(DEN_Barnacle barnacle, NetworkedGameEntity net) {
 		_barnacle = barnacle;
@@ -251,19 +259,24 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	/// </summary>
 	public void AfterFindTarget(Barnacle_Tongue_Basic tongue) {
 		if (!_net.IsOwnedByMe) return;
+		// 困难模式&&允许难度调整 || 强制瞄准玩家
 		bool aims = (CL_GameManager.IsHardmode() && tongue.hardModeAdjustsDifficulty) || tongue.aimForPlayer;
 		if (!aims) return;
 		var module = Interface(tongue);
 		Vector3 origin = tongue.tongue.position;
+		// 优先使用瞄准眼睛的前向, 否则用舌头前向
 		Vector3 forward = tongue.aimEye != null ? tongue.aimEye.forward : tongue.tongue.forward;
-
+		// best 记录当前最近候选的距离; 先以本地玩家作为基准候选
 		float best = float.MaxValue;
 		var local = ENT_Player.playerObject;
 		if (local != null && Vector3.Distance(local.transform.position, origin) < module.scanDistance
 			&& Vector3.Angle(forward, (local.transform.position - origin).normalized) < 60f)
 			best = Vector3.Distance(local.transform.position, origin);
+		// 遍历订阅者玩家
 		Transform target = null;
-		foreach (var container in RPManager.Instance.Players.Values) {
+		if (!EnemySyncModule.Instance.TryGetSubscribers(_net.InstanceId,out var subscribers)) return;
+		foreach (var playerId in subscribers) {
+			if(!RPManager.Instance.Players.TryGetValue(playerId,out var container)) continue;
 			var remote = container?.PlayerObject?.transform;
 			if (remote == null) continue;
 			float distance = Vector3.Distance(remote.position, origin);
@@ -272,8 +285,8 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 			best = distance;
 			target = remote;
 		}
+		// 没有更近的远端玩家: 交回原版逻辑 (本地玩家)
 		if (target == null) return;
-
 		// 与原版 FindTarget 的后半段相同, 目标换成远程玩家
 		Vector3 direction = (target.position - origin).normalized + Random.onUnitSphere * module.tongueScatter * 0.05f;
 		bool visible = _barnacle.sight != null && _barnacle.sight.CanSeeTarget(target);

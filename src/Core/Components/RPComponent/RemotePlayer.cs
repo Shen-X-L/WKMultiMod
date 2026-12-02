@@ -11,8 +11,6 @@ using WKMPMod.Core;
 using WKMPMod.Data;
 using WKMPMod.NetWork;
 using WKMPMod.RemotePlayers;
-using WKMPMod.Util;
-using static UnityEngine.AdaptivePerformance.Provider.AdaptivePerformanceSubsystemDescriptor;
 
 namespace WKMPMod.Components;
 
@@ -187,6 +185,9 @@ public class RemotePlayer : GameEntity {
 		if (!info.sourceEntity.TryGetComponent<NetworkedGameEntity>(out var identity) || !identity.IsOwnedByMe) return;
 		// 伤害值 <= 0 不造成伤害
 		if (info.amount <= 0) return;
+		// TEETH伤害交给其他同步模块处理
+		///<see cref="TeethSyncFeature"/>
+		if(info.type == "teeth")return;
 		info.tags.Add(MPKeys.REMOTE_ENEMY_DAMAGE_TAG);
 		info.tags.Add("NetEnemyId:" + identity.NetworkId);
 		// 发送伤害通知事件
