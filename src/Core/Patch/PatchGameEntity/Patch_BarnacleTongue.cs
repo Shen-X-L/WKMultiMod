@@ -79,15 +79,17 @@ public class Patch_BarnacleTongue {
 	// IL 把 FindTarget 里的 ENT_Player.playerObject 换成选出的目标, 原版逻辑 (速度提前量、散布、射线) 只跑一遍
 	[HarmonyPatch(nameof(Barnacle_Tongue_Basic.FindTarget))]
 	[HarmonyPrefix]
-	static void FindTarget_Prefix(Barnacle_Tongue_Basic __instance) => BarnacleTongueSyncFeature.BeginFindTarget(__instance);
-
+	static void FindTarget_Prefix(Barnacle_Tongue_Basic __instance){
+		if (BarnacleTongueSyncFeature.TryGet(__instance, out var feature, out _)) feature.BeginFindTarget(__instance);
+	}
+	
 	[HarmonyPatch(nameof(Barnacle_Tongue_Basic.FindTarget))]
 	[HarmonyFinalizer]
 	static Exception FindTarget_Finalizer(Exception __exception) {
 		BarnacleTongueSyncFeature.EndFindTarget();
 		return __exception;
 	}
-
+	
 	[HarmonyPatch(nameof(Barnacle_Tongue_Basic.FindTarget))]
 	[HarmonyTranspiler]
 	static IEnumerable<CodeInstruction> FindTarget_Transpiler(IEnumerable<CodeInstruction> instructions) {
