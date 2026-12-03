@@ -182,8 +182,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 		if (_applying) return;
 		bool released = _heldHere.Remove(index) || heldLocalPlayer;// 断开前是抓住玩家
 		if (_heldByRemote.Remove(index)) forced = true;// 断开前是抓住别人 (不能直接赋值, 否则 KillTongue 传入的 forced 会被覆盖)
-		bool releaseAll = forced || released;
-		Send(Message.Retract, index, MPSteamworks.UserSteamId, w => w.Put(releaseAll));
+		Send(Message.Retract, index, MPSteamworks.UserSteamId, w => w.Put(forced || released));
 	}
 
 	/// <summary>
@@ -262,9 +261,9 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	/// FindTarget 前: 所有者端在本机玩家与远程玩家中选瞄准目标 (扫描距离内、触手朝向 60° 内, 最近的);
 	/// 没有所有者 / 不是所有者 / 生物同步关闭时不选, IL 替换的调用退回本机玩家 (原版行为)
 	/// </summary>
-	public static void BeginFindTarget(Barnacle_Tongue_Basic tongue) {
+	public void BeginFindTarget(Barnacle_Tongue_Basic tongue) {
 		_aimSelected = false;
-		if (!TryGet(tongue, out var feature, out _) || !feature._net.IsOwnedByMe) return;
+		if (!_net.IsOwnedByMe) return;
 		var module = Interface(tongue);
 		Vector3 origin = tongue.tongue.position;
 		Vector3 forward = tongue.aimEye != null ? tongue.aimEye.forward : tongue.tongue.forward;
@@ -273,6 +272,7 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 		Transform best = null;
 		Vector3 bestVelocity = Vector3.zero;
 		float bestDistance = float.MaxValue;
+		// 选取最优对象
 		void Consider(Transform t, Vector3 velocity) {
 			float distance = Vector3.Distance(t.position, origin);
 			if (distance >= module.scanDistance || distance >= bestDistance) return;
