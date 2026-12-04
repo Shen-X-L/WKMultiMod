@@ -2,6 +2,7 @@ using DarkMachine.AI;
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Unity.Transforms;
 using UnityEngine;
 using WKMPMod.Core;
 using WKMPMod.Data;
@@ -193,7 +194,23 @@ public class NetworkedGameEntity : MonoBehaviour {
 				RegisterFeature(new BarnacleTongueSyncFeature(barnacle, this));
 				break;
 			case DEN_Teeth teeth:
-
+				// 修改索敌行为
+				foreach (var feature in _features) if (feature is TargetSyncFeature)
+					((TargetSyncFeature)feature).EnableLocalPlayerTargeting_Teeth();
+				// 注册teeth模块
+				RegisterFeature(new TeethSyncFeature(teeth, this));
+				// 从父对象扫描注册所有 Animator Feature
+				var teethAnimators = teeth.transform.parent.GetComponentsInChildren<Animator>(true);
+				for (byte i = 0; i < teethAnimators.Length; i++) {
+					var anim = teethAnimators[i];
+					RegisterFeature(new AnimatorSyncFeature(anim, this));
+				}
+				// 注册 teeth 的根对象子 Transform 同步模块
+				RegisterFeature(new SubTransformSyncFeature(teeth.transform.parent, this));
+				// 注册 teeth 的 GEO_Root 子 Transform 同步模块
+				Transform child = teeth.transform.parent.Find("GEO_Root");
+				if (child == null) return;
+				RegisterFeature(new SubTransformSyncFeature(child.transform, this));
 				break;
 		}
 	}

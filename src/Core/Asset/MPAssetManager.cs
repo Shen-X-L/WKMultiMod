@@ -16,8 +16,8 @@ public class MPAssetManager : Singleton<MPAssetManager> {
 	public const string DEATH_OBJECT_NAME = "Gib_Medium";   // 死亡特效预制体名
 	public const string _ = "Gib_Sturge_Large";             // 备用死亡特效预制体名
 
-	public static Sprite grubSprite = LoadSprite(MPMain.path, "grub.png", true);
-	public static Sprite hangSprite = LoadSprite(MPMain.path, "hang.png", true);
+	public static Sprite? grubSprite = LoadSprite(MPMain.path, "grub.png", true);
+	public static Sprite? hangSprite = LoadSprite(MPMain.path, "hang.png", true);
 
 	public HashSet<string> loadSet =[
 		DAMAGE_OBJECT_NAME,	// 受伤特效预制体名
@@ -90,7 +90,7 @@ public class MPAssetManager : Singleton<MPAssetManager> {
 	/// <summary>
 	/// 读取png转为精灵图
 	/// </summary>
-	public static Sprite LoadSprite(string dir, string filename, bool makePersistent = false) {
+	public static Sprite? LoadSprite(string dir, string filename, bool makePersistent = false) {
 		string fullPath = Path.Combine(dir, filename);
 		if (!File.Exists(fullPath)) return null;
 		
@@ -120,6 +120,7 @@ public class MPAssetManager : Singleton<MPAssetManager> {
 
 			return sprite;
 		} catch (Exception ex) {
+			MPMain.LogError(ex.Message);
 			return null;
 		}
 	}

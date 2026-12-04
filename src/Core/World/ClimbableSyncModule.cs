@@ -471,7 +471,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 
 		var identity = GetOrCreateIdentity(root);
 		if (!identity.HasOwner) {
-			identity.data.NetworkId = new NetworkObjectId(MPSteamworks.UserSteamId, root.gameObject.GetInstanceID());
+			identity.data.NetworkId = new NetworkObjectId(root.gameObject.GetInstanceID());
 			identity.data.prefabKey = MPUtil.CleanCloneName(root.name);
 			identity.RememberState();
 		}

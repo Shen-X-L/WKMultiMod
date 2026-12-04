@@ -155,8 +155,7 @@ public class RPManager : Singleton<RPManager> {
 			if (!container.IsModelReady) return;
 			container.HandlePlayerData(ref playerData);
 		} else if (_debugTick.TryTick()) {
-			MPMain.LogError(Localization.GetLog(
-				"RPManager.RemotePlayerObjectNotFound", playerId.ToString()));
+			MPMain.LogError(Localization.GetLog("RPManager.RemotePlayerObjectNotFound", playerId.ToString()));
 		}
 	}
 

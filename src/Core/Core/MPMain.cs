@@ -2,6 +2,7 @@
 using BepInEx.Logging;
 using HarmonyLib;
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using UnityEngine.SceneManagement;
@@ -15,7 +16,7 @@ public class MPMain : BaseUnityPlugin {
 
 	public const string PLUGIN_GUID = "shenxl.MultiPlayerMod";
 	public const string PLUGIN_NAME = "MultiPlayer Mod";
-	public const string PLUGIN_VERSION = "1.9.0";
+	public const string PLUGIN_VERSION = "1.9.0.3";
 	//Assembly.GetExecutingAssembly().Location -> BepInEx\plugins\MultiPlayer\WKMultiPlayerMod.dll
 	//Path.GetDirectoryName -> BepInEx\plugins\MultiPlayer
 	public static string path = Path.GetDirectoryName(typeof(MPMain).Assembly.Location) ?? string.Empty;
@@ -92,7 +93,10 @@ public class MPMain : BaseUnityPlugin {
 		[CallerFilePath] string filePath = "") {
 		// 从文件路径中提取出类名(即不带后缀的文件名, 通常约定文件名与类名一致)
 		string className = Path.GetFileNameWithoutExtension(filePath);
-		Logger.LogError($"[MP {className}.{member} {number}] {log}");
+		// 从调用者开始
+		var stackTrace = new StackTrace(1, true);
+		string stack = stackTrace.ToString();
+		Logger.LogError($"[MP {className}.{member} {number}] {log}\n{stack}");
 	}
 
 	public static void LogDebug(string log = "",
@@ -104,7 +108,12 @@ public class MPMain : BaseUnityPlugin {
 		Logger.LogDebug($"[MP {className}.{member} {number}] {log}");
 	}
 
-	public static void LogTest(string log = "") {
-		Logger.LogWarning("[MP Test] " + log);
+	public static void LogTest(string log = "",
+		[CallerMemberName] string member = "",
+		[CallerLineNumber] int number = 0,
+		[CallerFilePath] string filePath = "") {
+		// 从文件路径中提取出类名(即不带后缀的文件名, 通常约定文件名与类名一致)
+		string className = Path.GetFileNameWithoutExtension(filePath);
+		Logger.LogDebug($"[MP {className}.{member} {number}] {log}");
 	}
 }

@@ -2,6 +2,9 @@
 using WKMPMod.Components;
 using WKMPMod.Data;
 
+namespace WKMPMod.Components;
+
+
 public class SubTransformSyncFeature : IStateSyncFeature, IFrameUpdateFeature {
 
 	#region[运行时状态]

@@ -119,6 +119,7 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 
 	// 重置状态缓存
 	public void Initialize(IDType userId, string factoryId, Color32 playerColor) {
+		MPMain.LogDebug(userId.ToString());
 		UserId = userId;
 		FactoryId = factoryId;
 		PlayerColor = playerColor;

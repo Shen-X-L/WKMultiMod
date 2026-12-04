@@ -1,8 +1,6 @@
 DEN_Teeth隐藏disableAI
 
-Teeth的targetComponent存在 但是没有配置
-Teeth AIC_Teeth_Chase.Execute.Damage HOOK 远程发送
-索敌是否要协同TargetSyncFeature模块?
+优化TEETH索敌 使用临近选择和仇恨值?
 
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation

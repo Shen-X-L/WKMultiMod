@@ -185,6 +185,10 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 				return;
 			}
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.SteamworksInitSuccess", SteamClient.Name, SteamClient.SteamId.ToString()));
+
+			// 初始化SteamId
+			UserSteamId = SteamClient.SteamId;
+			NetworkObjectId.UserId = SteamClient.SteamId;
 		} catch (Exception ex) {
 			MPMain.LogError(Localization.GetLog("MPSteamworks.SteamworksInitException", ex.Message));
 		}
@@ -213,10 +217,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 
 		// 初始化中继网络(必须调用)
 		SteamNetworkingUtils.InitRelayNetworkAccess();
-
-		// 初始化SteamId
-		UserSteamId = SteamClient.SteamId;
-		NetworkObjectId.UserId = SteamClient.SteamId;
 
 		// 以后来点富状态控制
 		DebugTest();

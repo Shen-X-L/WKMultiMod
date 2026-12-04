@@ -131,7 +131,7 @@ public class RemotePlayer : GameEntity {
 		_damageSourceFrame = Time.frameCount;
 		_damageSourceEntity = info.sourceEntity;
 
-		MPMain.LogTest($"[MP RP Damage] DamageInfo: {info.amount} type: {info.type} " +
+		MPMain.LogTest($"DamageInfo: {info.amount} type: {info.type} " +
 			$"source: {info.sourceEntity?.name?? "Unknown"}");
 
 		// 玩家造成的伤害 || 爆炸伤害
@@ -187,7 +187,7 @@ public class RemotePlayer : GameEntity {
 		if (info.amount <= 0) return;
 		// TEETH伤害交给其他同步模块处理
 		///<see cref="TeethSyncFeature"/>
-		if(info.type == "teeth")return;
+		if(info.type == "teeth") return;
 		info.tags.Add(MPKeys.REMOTE_ENEMY_DAMAGE_TAG);
 		info.tags.Add("NetEnemyId:" + identity.NetworkId);
 		// 发送伤害通知事件
@@ -202,9 +202,8 @@ public class RemotePlayer : GameEntity {
 
 		if (_damageSourceFrame == Time.frameCount) sourceEntity = _damageSourceEntity;
 
-		MPMain.LogTest($"[MP RP AddForce] source: {source} sourceEntity: {sourceEntity?.name ?? "Unknown"}");
+		MPMain.LogTest($"source: {source} sourceEntity: {sourceEntity?.name ?? "Unknown"}");
 
-		
 		if (sourceEntity == ENT_Player.GetPlayer() || source == "explosion")
 			// 玩家造成的力 || 爆炸推力
 			AddPlayerForce(v, source, sourceEntity);

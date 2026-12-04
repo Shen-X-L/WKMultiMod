@@ -99,10 +99,10 @@ public class RemoteProp : CL_Prop, Clickable {
 	}
 
 	Sprite Clickable.GetSprite() {
-		if (MPCore.IsGrabOrHangState == ENT_Player.InteractType.grab)
-			return MPAssetManager.grubSprite;
-		if (MPCore.IsGrabOrHangState == ENT_Player.InteractType.hanging)
-			return MPAssetManager.hangSprite;
+		//if (MPCore.IsGrabOrHangState == ENT_Player.InteractType.grab)
+		//	return MPAssetManager.grubSprite;
+		//if (MPCore.IsGrabOrHangState == ENT_Player.InteractType.hanging)
+		//	return MPAssetManager.hangSprite;
 		return null;
 	}
 

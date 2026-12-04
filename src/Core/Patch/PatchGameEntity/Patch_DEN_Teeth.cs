@@ -11,12 +11,18 @@ using System.Text;
 using UnityEngine;
 using WKMPMod.Components;
 using WKMPMod.Core;
+using WKMPMod.World;
 using OpCodes = System.Reflection.Emit.OpCodes;
 
 namespace WKMPMod.Patch;
 
 [HarmonyPatch(typeof(DEN_Teeth))]
 public static class Patch_DEN_Teeth {
+	[HarmonyPatch(nameof(DEN_Teeth.OnEnable))]
+	[HarmonyPostfix]
+	public static void Patch_OnEnable(DEN_Teeth __instance) {
+		EnemySyncModule.Instance?.OnEntityEnabled(__instance);
+	}
 }
 
 
@@ -38,6 +44,8 @@ public static class Patch_AIC_Teeth_Burrow {
 		AccessTools.Method(typeof(Patch_AIC_Teeth_Burrow), nameof(BurrowSurface));
 	private static readonly MethodInfo HookEnd =
 		AccessTools.Method(typeof(Patch_AIC_Teeth_Burrow), nameof(BurrowEnd));
+
+	#region[IL修改]
 
 	/// <summary>
 	/// 定位协程
@@ -107,6 +115,8 @@ public static class Patch_AIC_Teeth_Burrow {
 		codes.InsertRange(index + 1, BuildHookCall(1, hook));
 	}
 
+	#endregion
+
 	#region[HOOK桥接调用]
 
 	private static void BurrowStart(DEN_Teeth teeth) {
@@ -158,8 +168,8 @@ public static class Patch_AIC_Teeth_Chase {
 		int matchCount = 0;
 
 		for (int i = 0; i < codes.Count; i++) {
-			if (codes[i].opcode != OpCodes.Callvirt || codes[i].opcode != OpCodes.Call 
-				&& Equals(codes[i].operand, DamageMethod)) continue;
+			if (codes[i].opcode != OpCodes.Callvirt && codes[i].opcode != OpCodes.Call
+				|| !Equals(codes[i].operand, DamageMethod)) continue;
 			damageCallIndex = i;
 			matchCount++;
 		}

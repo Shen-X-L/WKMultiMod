@@ -66,6 +66,13 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 	//	return false;
 	//}
 
+	#endregion
+
+	#region[远程玩家索敌]
+
+	/// <summary>
+	/// 修改索敌范围, 允许锁定远程玩家
+	///	</summary>
 	private void EnableRemotePlayerTargeting() {
 		// 视线组件修改: 添加图层 15 (Creature) 到 AI 视线检测
 		if (Identity.AIEntity?.sight != null)
@@ -96,6 +103,41 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 		if (Array.IndexOf(tags, tag) >= 0) return;
 		Array.Resize(ref tags, tags.Length + 1);
 		tags[tags.Length - 1] = tag;
+	}
+
+	public void RemoveRemotePlayerTargeting() {
+		if (Identity.AIEntity is DEN_Drone drone) {
+			RemoveTag(ref drone.targetTags, MPKeys.REMOTE_PLAYER_TAG);
+			return;
+		}
+		if (Identity.AIEntity is DEN_Gasbag gasbag) {
+			RemoveTag(ref gasbag.explodeTags, MPKeys.REMOTE_PLAYER_TAG);
+			return;
+		}
+		if (TargetComponent == null) return;
+		RemoveTag(ref TargetComponent.targetScanTags, MPKeys.REMOTE_PLAYER_TAG);
+		RemoveTag(ref TargetComponent.targetIgnoreTags, $"Ignore:{Identity.NetworkId}");
+	}
+
+	private static void RemoveTag(ref string[] tags, string tag) {
+		if (tags == null) return;
+		int index = Array.IndexOf(tags, tag);
+		if (index < 0) return;
+		for (int i = index; i < tags.Length - 1; i++) {
+			tags[i] = tags[i + 1];
+		}
+		Array.Resize(ref tags, tags.Length - 1);
+	}
+
+	public void EnableLocalPlayerTargeting_Teeth() {
+		// 视线组件修改: 添加图层 8 (Player) 到 AI 视线检测
+		if (Identity.AIEntity?.sight != null){
+			Identity.AIEntity.sight.sightMask.value |= 1 << 8;
+			if (TargetComponent == null) return;
+			TargetComponent.targetScanMask.value = Identity.AIEntity.sight.sightMask.value;
+		}
+		AddTag(ref TargetComponent.targetScanTags, "Player");
+		AddTag(ref TargetComponent.targetScanTags, "Grub");
 	}
 
 	#endregion
@@ -203,7 +245,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	private enum Message : byte {
 		Acquire = 0,// 主机敌人锁定玩家A 主机单播A -> 成为锁定目标
-		Forget = 1// 主机敌人遗忘 玩家A 主机单播A -> A不成为锁定目标
+		Forget = 1	// 主机敌人遗忘 玩家A 主机单播A -> A不成为锁定目标
 	}
 
 	public static void OnCheckForTarget(AITargetComponent component) {
@@ -237,7 +279,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 		bool hasNewTarget = TryGetRemoteTargetId(out var currentTargetId);
 		// 无新目标 && 无旧目标 || 有新目标 && 新旧目标相同, 则无需发送消息
 		if (!hasNewTarget && _lastTargetPlayerId == default
-			 || (hasNewTarget || currentTargetId == _lastTargetPlayerId)) return;
+			 || (hasNewTarget && currentTargetId == _lastTargetPlayerId)) return;
 		// 旧玩家目标存在, 发送遗忘
 		if (_lastTargetPlayerId != default) {
 			// 发送遗忘

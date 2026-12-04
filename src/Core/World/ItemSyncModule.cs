@@ -693,7 +693,6 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	private void StepScan() {
 		int scannedThisFrame = 0;
-		IDType myId = MPSteamworks.UserSteamId;
 		// 逐个检查, 检查数量达到上限 _maxScanPerFrame 或 遍历完列表 时停下
 		while (_scanIndex < _localKeysCache.Count && scannedThisFrame < _maxScanPerFrame) {
 			int instanceId = _localKeysCache[_scanIndex];
@@ -701,7 +700,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 			scannedThisFrame++;
 			// 构建NetworkObjectId
 			if (instanceId == 0) continue;
-			var netId = new NetworkObjectId(myId, instanceId);
+			var netId = new NetworkObjectId(instanceId);
 			// 容错: 防止因其他逻辑提前从字典中删除了 key
 			if (!_ownedItems.TryGetValue(netId, out var identity) || identity == null) continue;
 			// 二次校验物品有效性与失效判定
@@ -715,7 +714,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 			for (int i = 0; i < _pendingRemoveKeys.Count; i++) {
 				int keyInstanceId = _pendingRemoveKeys[i];
 				if (keyInstanceId != 0) {
-					var netId = new NetworkObjectId(myId, keyInstanceId);
+					var netId = new NetworkObjectId(keyInstanceId);
 					_ownedItems.Remove(netId);
 					_p2pItems.Remove(netId);
 				}
@@ -830,19 +829,18 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		// 获取或创建组件
 		var identity = GetOrCreateIdentity(itemObject.gameObject);
 		string prefabKey = !string.IsNullOrEmpty(identity.prefabKey) ? identity.prefabKey : GetPrefabKey(itemObject);
-		IDType myId = MPSteamworks.UserSteamId;
 		// 如果没有同步组件 (或 ID 为空), 当场进行 P2P 注册
 		if (identity.InstanceId == 0 || identity.OwnerId == default) {
 			int instanceId = itemObject.gameObject.GetInstanceID();
-			if (instanceId == 0) instanceId = unchecked((int)MPUtil.Hash32($"{myId}:{itemObject.gameObject.name}:{Time.frameCount}"));
-			var newId = new NetworkObjectId(myId, instanceId);
+			if (instanceId == 0) instanceId = unchecked((int)MPUtil.Hash32($"{itemObject.gameObject.name}:{Time.frameCount}"));
+			var newId = new NetworkObjectId(instanceId);
 			identity.SetupIdentity(newId, prefabKey, ItemType.DroppedItem);
 			_p2pItems[newId] = identity;
 			_ownedItems[newId] = identity;
 		} else {
 			// 如果它已经有网络 ID, 必须确保它存在于追踪字典中
 			if (!_p2pItems.ContainsKey(identity.NetworkId)) {
-				var newId = new NetworkObjectId(myId, identity.InstanceId);
+				var newId = new NetworkObjectId(identity.InstanceId);
 				identity.SetupIdentity(newId, prefabKey, ItemType.DroppedItem);
 				_p2pItems[newId] = identity;
 				_ownedItems[newId] = identity;
@@ -866,7 +864,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 		// 目标玩家不存在或已经离开
 		if (identity.OwnerId == default || !MPSteamworks.Instance.Members.Any(f => f.Id == identity.OwnerId)) {
 			var oldId = identity.NetworkId;
-			var newId = new NetworkObjectId(MPSteamworks.UserSteamId, identity.InstanceId);
+			var newId = new NetworkObjectId(identity.InstanceId);
 			// 进行所有权转移广播
 			BroadcastTransferConfirm(oldId, identity.OwnerId, MPSteamworks.UserSteamId);
 			_p2pItems.Remove(oldId);
