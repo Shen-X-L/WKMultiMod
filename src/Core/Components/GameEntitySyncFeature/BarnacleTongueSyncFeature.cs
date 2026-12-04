@@ -180,15 +180,17 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	}
 
 	/// <summary>
-	/// 舌头回收, heldLocalPlayer是HOOK返回是否在回收前抓住的是玩家
-	/// 在这里进行状态区分后有抹除 有什么用?
+	/// 舌头回收, heldLocalPlayer是HOOK返回是否在回收前抓住的是玩家, forced 是 KillTongue (触手被打断) 引起的回收.
+	/// 接收端只需要一个结论 releaseAll: 这根触手上被抓的人要不要一起松开.
+	/// - 本机玩家被抓着时收回 (挣脱 / 被打断), 或打断了抓着别人的触手, 或触手被打断 → true, 所有人那边都松开;
+	/// - 只是没抓人的触手按时收回 → false, 别人那边如果正抓着他自己, 保持被抓 (他那边由他自己的触手状态决定).
+	/// 所以三种情况合并成一个 bool 就够了, 不需要区分是哪一种.
 	/// </summary>
 	public void OnRetract(byte index, bool heldLocalPlayer, bool forced) {
 		if (_applying) return;
 		bool released = _heldHere.Remove(index) || heldLocalPlayer;// 断开前是抓住玩家
-		forced = _heldByRemote.Remove(index);// 断开前是抓住别人
-		bool releaseAll = forced || released;// 抹除了不同状态? 为什么?
-		Send(Message.Retract, index, MPSteamworks.UserSteamId, w => w.Put(releaseAll));
+		if (_heldByRemote.Remove(index)) forced = true;// 断开前是抓住别人 (不能直接赋值, 否则 KillTongue 传入的 forced 会被覆盖)
+		Send(Message.Retract, index, MPSteamworks.UserSteamId, w => w.Put(forced || released));
 	}
 
 	/// <summary>
@@ -253,52 +255,74 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 		TongueMaterial(tongue)?.SetFloat("_Length", length);
 	}
 
+	#region[瞄准目标 (FindTarget 的 IL 替换调用)]
+
+	private static readonly AccessTools.FieldRef<RemotePlayer, Vector3> RemoteVelocity =
+		AccessTools.FieldRefAccess<RemotePlayer, Vector3>("_velocity");
+
+	// 本次 FindTarget 选中的目标 (FindTarget 前缀计算, 结束时清空)
+	private static Transform _aimTransform;
+	private static Vector3 _aimVelocity;
+	private static bool _aimSelected;
+
 	/// <summary>
-	/// 所有者的瞄准: 原版只瞄本机玩家, 远程玩家更近时改为瞄他 (不计速度提前量)
-	/// 要不要直接变成prefix替代执行?
+	/// FindTarget 前: 所有者端在本机玩家与远程玩家中选瞄准目标 (扫描距离内、触手朝向 60° 内, 最近的);
+	/// 没有所有者 / 不是所有者 / 生物同步关闭时不选, IL 替换的调用退回本机玩家 (原版行为)
 	/// </summary>
-	public void AfterFindTarget(Barnacle_Tongue_Basic tongue) {
+	public void BeginFindTarget(Barnacle_Tongue_Basic tongue) {
+		_aimSelected = false;
 		if (!_net.IsOwnedByMe) return;
-		// 困难模式&&允许难度调整 || 强制瞄准玩家
-		bool aims = (CL_GameManager.IsHardmode() && tongue.hardModeAdjustsDifficulty) || tongue.aimForPlayer;
-		if (!aims) return;
 		var module = Interface(tongue);
 		Vector3 origin = tongue.tongue.position;
 		// 优先使用瞄准眼睛的前向, 否则用舌头前向
 		Vector3 forward = tongue.aimEye != null ? tongue.aimEye.forward : tongue.tongue.forward;
-		// best 记录当前最近候选的距离; 先以本地玩家作为基准候选
-		float best = float.MaxValue;
+
 		var local = ENT_Player.playerObject;
-		if (local != null && Vector3.Distance(local.transform.position, origin) < module.scanDistance
-			&& Vector3.Angle(forward, (local.transform.position - origin).normalized) < 60f)
-			best = Vector3.Distance(local.transform.position, origin);
-		// 遍历订阅者玩家
-		Transform target = null;
-		if (!EnemySyncModule.Instance.TryGetSubscribers(_net.InstanceId,out var subscribers)) return;
-		foreach (var playerId in subscribers) {
-			if(!RPManager.Instance.Players.TryGetValue(playerId,out var container)) continue;
-			var remote = container?.PlayerObject?.transform;
-			if (remote == null) continue;
-			float distance = Vector3.Distance(remote.position, origin);
-			if (distance >= module.scanDistance || distance >= best) continue;
-			if (Vector3.Angle(forward, (remote.position - origin).normalized) >= 60f) continue;
-			best = distance;
-			target = remote;
+		Transform best = null;
+		Vector3 bestVelocity = Vector3.zero;
+		float bestDistance = float.MaxValue;
+		// 选取最优对象
+		void Consider(Transform t, Vector3 velocity) {
+			float distance = Vector3.Distance(t.position, origin);
+			if (distance >= module.scanDistance || distance >= bestDistance) return;
+			Vector3 lead = t.position + velocity * tongue.velocityLead - origin;
+			if (Vector3.Angle(forward, lead.normalized) >= 60f) return;
+			best = t;
+			bestVelocity = velocity;
+			bestDistance = distance;
 		}
-		// 没有更近的远端玩家: 交回原版逻辑 (本地玩家)
-		if (target == null) return;
-		// 与原版 FindTarget 的后半段相同, 目标换成远程玩家
-		Vector3 direction = (target.position - origin).normalized + Random.onUnitSphere * module.tongueScatter * 0.05f;
-		bool visible = _barnacle.sight != null && _barnacle.sight.CanSeeTarget(target);
-		AimTarget(tongue) = target.position;
-		if (tongue.onlyAimForEntity && !visible) {
-			TargetFound(tongue) = false;
-		} else if (Physics.Raycast(origin, direction, out var hit, module.scanDistance, module.hitMask)) {
-			TargetFound(tongue) = true;
-			AimPoint(tongue) = hit.point;
-			State(tongue) = Barnacle_Tongue_Core.TongueState.searching;
+		if (local != null) Consider(local.transform, local.cCon.velocity);
+		foreach (var container in RPManager.Instance.Players.Values) {
+			var obj = container?.PlayerObject;
+			if (obj == null || !obj.activeInHierarchy) continue;
+			var remote = obj.GetComponent<RemotePlayer>();
+			Consider(obj.transform, remote != null ? RemoteVelocity(remote) : Vector3.zero);
 		}
+		// 都不在范围内: 仍给原版本机玩家 (原版自己会判断距离 / 角度后放弃)
+		if (best == null) return;
+		_aimSelected = true;
+		_aimTransform = best;
+		_aimVelocity = bestVelocity;
 	}
+
+	public static void EndFindTarget() {
+		_aimSelected = false;
+		_aimTransform = null;
+	}
+
+	/// <summary>
+	/// 替换原版 FindTarget 中的 ENT_Player.playerObject.transform
+	/// </summary>
+	public static Transform AimTransform() =>
+		_aimSelected ? _aimTransform : (ENT_Player.playerObject != null ? ENT_Player.playerObject.transform : null);
+
+	/// <summary>
+	/// 替换原版 FindTarget 中的 ENT_Player.playerObject.cCon.velocity
+	/// </summary>
+	public static Vector3 AimVelocity() =>
+		_aimSelected ? _aimVelocity : ENT_Player.playerObject.cCon.velocity;
+
+	#endregion
 
 	#endregion
 
