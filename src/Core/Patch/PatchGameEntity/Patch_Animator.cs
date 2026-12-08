@@ -3,6 +3,7 @@ using HarmonyLib;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
@@ -277,6 +278,7 @@ public static class AnimatorInterceptor {
 	#region[替换执行函数]
 
 	public static void OnSetTriggerStr(Animator anim, string name) {
+		LogAnimCall(nameof(OnSetTriggerStr), anim, name);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		int hash = GetHash(name);
 		if (feature != null) feature.SetTrigger(hash);
@@ -284,12 +286,14 @@ public static class AnimatorInterceptor {
 	}
 
 	public static void OnSetTriggerHash(Animator anim, int id) {
+		LogAnimCall(nameof(OnSetTriggerHash), anim, id);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		if (feature != null) feature.SetTrigger(id);
 		else anim.SetTrigger(id);
 	}
 
 	public static void OnSetBoolStr(Animator anim, string name, bool value) {
+		LogAnimCall(nameof(OnSetBoolStr), anim, name, value);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		int hash = GetHash(name);
 		anim.SetBool(hash, value);
@@ -297,6 +301,7 @@ public static class AnimatorInterceptor {
 	}
 
 	public static void OnSetFloatStr(Animator anim, string name, float value) {
+		LogAnimCall(nameof(OnSetFloatStr), anim, name, value);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		int hash = GetHash(name);
 		anim.SetFloat(hash, value);
@@ -304,6 +309,7 @@ public static class AnimatorInterceptor {
 	}
 
 	public static void OnSetInteger(Animator anim, string name, int value) {
+		LogAnimCall(nameof(OnSetInteger), anim, name, value);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		int hash = GetHash(name);
 		anim.SetInteger(hash, value);
@@ -311,12 +317,14 @@ public static class AnimatorInterceptor {
 	}
 
 	public static void OnSetLayerWeight(Animator anim, int layer, float weight) {
+		LogAnimCall(nameof(OnSetLayerWeight), anim, layer, weight);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		anim.SetLayerWeight(layer, weight);
 		if (feature != null && feature.Entity.IsOwnedByMe) feature.SetLayerWeightDirty(layer, weight);
 	}
 
 	public static void OnPlayStr(Animator anim, string stateName, int layer, float normalizedTime) {
+		LogAnimCall(nameof(OnPlayStr), anim, stateName, layer, normalizedTime);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		int stateHash = GetHash(stateName);
 		if (feature != null) feature.Play(stateHash, layer, normalizedTime);
@@ -324,6 +332,7 @@ public static class AnimatorInterceptor {
 	}
 
 	public static void OnPlayHash(Animator anim, int stateHash, int layer, float normalizedTime) {
+		LogAnimCall(nameof(OnPlayHash), anim, stateHash, layer, normalizedTime);
 		if (!ShouldExecuteAnimCall(anim, out var feature)) return;
 		if (feature != null) feature.Play(stateHash, layer, normalizedTime);
 		else anim.Play(stateHash, layer, normalizedTime);
@@ -346,5 +355,20 @@ public static class AnimatorInterceptor {
 		if (feature != null && feature.Entity.IsOwnedByMe) return true;
 		// 只有在远程网络未接管时(IsNetworkControlled == false) 才允许改变 Animator
 		return feature.Entity.IsNetworkControlled == false;
+	}
+
+	private static void LogAnimCall(string methodName, Animator anim, params object[] args) {
+		//// 拼装参数
+		//string argStr = args != null && args.Length > 0
+		//	? string.Join(", ", System.Array.ConvertAll(args, a => a?.ToString() ?? "null")) : "";
+
+		//// 调用堆栈 (跳过 2 帧: LogAnimCall 自身 + 调用它的 OnSet 函数)
+		//var st = new StackTrace(2, true);
+
+		//MPMain.LogTest(
+		//	$"[Anim] {methodName}: {anim.gameObject.name}" +
+		//	(argStr.Length > 0 ? $" | {argStr}" : "") +
+		//	$"\n{st}\n"
+		//);
 	}
 }

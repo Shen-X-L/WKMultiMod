@@ -14,10 +14,8 @@ public class Patch_UI_GamemodeScreen_Initialize {
 		// 获取刚刚显示出来的面板实例
 		string panelId = mode.gamemodePanel.id;
 		if (!__instance.activePanels.TryGetValue(panelId, out var panel)) return;
-
 		// 检查是否已经注入过按钮, 防止重复
 		if (panel.gameObject.GetComponentInChildren<UI_LobbyCreateButton>(true) != null) return;
-
 		// 找 开始游戏 按钮作为我们的模板
 		Transform? startButton = panel.transform.Find("Pages/Gamemode_Info_Screen/Tab Selection Hor/Play");
 		// 如果是不是Play 即 "Escape" "Start Run" 则有详情界面
@@ -27,18 +25,14 @@ public class Patch_UI_GamemodeScreen_Initialize {
 			// 克隆 开始游戏 按钮作为我们的模板
 			GameObject lobbyBtnObj = Object.Instantiate(startButton.gameObject, startButton.parent);
 			lobbyBtnObj.name = "Multi Play";
-
 			// 调整顺序
 			lobbyBtnObj.transform.SetSiblingIndex(startButton.GetSiblingIndex() + 1);
-
 			// 添加脚本
 			var createScript = lobbyBtnObj.AddComponent<UI_LobbyCreateButton>();
 			createScript.gamemodePanel = panel; // 绑定引用
-
 			// 修改文本
 			var tmp = lobbyBtnObj.GetComponentInChildren<TMP_Text>();
 			if (tmp != null) tmp.text = Localization.Get("UI_Manager.GamemodeScreen Multi Play");
-
 			// 处理存档显示逻辑
 			panel.noSaveObjects.Add(lobbyBtnObj);
 			panel.hasSaveObjects.Add(lobbyBtnObj);
@@ -51,9 +45,8 @@ public class Patch_UI_GamemodeScreen_Initialize {
 public class Patch_UI_MenuButton_Initialize {
 	static bool Prefix(UI_MenuButton __instance, UI_Menu menu) {
 		// 检查这个按钮是否属于我们克隆出来的菜单
-		if (UI_Manager.IsCloningMultiplayerMenu && __instance.gameObject.name == "Facility Button") {
+		if (UI_Manager.IsCloningMultiplayerMenu && __instance.gameObject.name == "Facility Button") 
 			return false;
-		}
 		return true; // 其他按钮正常执行
 	}
 }

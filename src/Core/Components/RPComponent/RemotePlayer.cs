@@ -131,7 +131,7 @@ public class RemotePlayer : GameEntity {
 		_damageSourceFrame = Time.frameCount;
 		_damageSourceEntity = info.sourceEntity;
 
-		MPMain.LogTest($"DamageInfo: {info.amount} type: {info.type} " +
+		MPMain.LogDebug($"DamageInfo: {info.amount} type: {info.type} " +
 			$"source: {info.sourceEntity?.name?? "Unknown"}");
 
 		// 玩家造成的伤害 || 爆炸伤害
@@ -202,7 +202,7 @@ public class RemotePlayer : GameEntity {
 
 		if (_damageSourceFrame == Time.frameCount) sourceEntity = _damageSourceEntity;
 
-		MPMain.LogTest($"source: {source} sourceEntity: {sourceEntity?.name ?? "Unknown"}");
+		MPMain.LogDebug($"source: {source} sourceEntity: {sourceEntity?.name ?? "Unknown"}");
 
 		if (sourceEntity == ENT_Player.GetPlayer() || source == "explosion")
 			// 玩家造成的力 || 爆炸推力

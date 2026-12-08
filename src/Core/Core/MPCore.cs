@@ -913,35 +913,27 @@ public class MPCore : MonoSingleton<MPCore> {
 			CommandConsole.LogError(GetLog("CommandConsole.HostUsage"));
 			return;
 		}
-
 		string lobbyName = args.Length > 1 ? args[0] : "New Lobby";
 		string visibility = args.Length >= 2 ? args[1] : "public";
 		int maxPlayers = 8;
 		if (args.Length > 2 && int.TryParse(args[2], out int parsedMax)) {
 			maxPlayers = parsedMax;
 		}
-
 		MPMain.LogInfo(GetLog("MPCore.CreatingLobby", lobbyName));
-
 		// 设置状态为正在连接
 		SetStatus(MPStatus.LOBBY_MASK, MPStatus.JoiningLobby);
-
 		// 预设置大厅数据
 		var lobbyData = new Dictionary<string, string>() {
 			{ MPKeys.LOBBY_NAME, lobbyName },         // 大厅名称
 		};
-
 		try {
 			// 直接 await 异步版本
 			bool success = await _MPSteamworks.CreateRoomAsync(maxPlayers, lobbyData);
-
 			if (success) {
 				// 连接成功后的逻辑处理
 				SetStatus(MPStatus.LOBBY_MASK, MPStatus.InLobby);
-
 				// 设置大厅可见性
 				SetLobbyVisibility(new string[] { visibility });
-
 				switch (SceneManager.GetActiveScene().name) {
 					// 主游戏需要相同种子的重载地图
 					case "Game-Main": {

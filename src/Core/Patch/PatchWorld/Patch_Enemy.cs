@@ -19,8 +19,9 @@ namespace WKMPMod.Patch;
 [HarmonyPatch(typeof(GameEntity))]
 public class Patch_GameEntity {
 	#region[伤害同步]
-
-	// DEN_Mother 没调用父类Damage
+	// 没调用父类Damage
+	// DEN_Mother
+	// DEN_Teeth
 	[HarmonyPatch(nameof(GameEntity.Damage))]
 	[HarmonyPrefix]
 	public static void Patch_Damage(GameEntity __instance, Damageable.DamageInfo info) {

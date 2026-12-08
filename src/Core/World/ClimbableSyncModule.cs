@@ -206,7 +206,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 			return;
 		}
 
-		for (int i = 0; i < _capturedPitons.Count; i++) 
+		for (int i = 0; i < _capturedPitons.Count; i++)
 			RegisterLocalClimbable(_capturedPitons[i]);
 
 		_capturedPitons.Clear();
@@ -218,7 +218,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	public void OnLocalHandholdGrabbed(NetworkedClimable identity) {
 		if (identity == null || _localHandhold.ContainsKey(identity.NetworkId)) return;
 		// 若已存在则不重复添加
-		for (int i = 0; i < _holdingList.Count; i++) 
+		for (int i = 0; i < _holdingList.Count; i++)
 			if (_holdingList[i].Identity == identity) return;
 		_holdingList.Add((identity, Time.time));
 	}
@@ -322,6 +322,21 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		// Grapple 转换由 GrappleLatched 事件负责通知远端
 		if (!isRemote && broadcast) BroadcastCreate(existing);
 		return true;
+	}
+
+	/// <summary>
+	/// NetworkedClimable.OnDestroy 的回调入口
+	/// 只有仍登记在本地对象表中的本地所有者对象才会广播, 远程副本销毁不会产生回声广播
+	/// </summary>
+	public void OnNetworkedClimableDestroyed(NetworkedClimable identity) {
+		// OnDestroy 阶段避免使用 UnityEngine.Object 的重载 null 判断
+		if (ReferenceEquals(identity, null) || !identity.IsOwnedByMe) return;
+
+		var networkId = identity.NetworkId;
+		if (!_localHandhold.TryGetValue(networkId, out var registered) ||
+			!ReferenceEquals(registered, identity)) return;
+
+		BroadcastRemove(networkId);
 	}
 
 	#endregion
@@ -612,14 +627,18 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleRemove"/>
 	/// </summary>
 	public void BroadcastRemove(NetworkObjectId networkId) {
+		// 先清理本地记录, 避免重复销毁回调或后续 Chunk 补发重新生成该对象
+		_localHandhold.Remove(networkId);
+		_globalPersistentTable.Remove(networkId);
+		// 地图切换, 断开连接或应用远程状态时只清理本地记录, 不发送网络包
+		if (!MPCore.CanSync || !IsEnabled || ApplyingRemoteState) return;
+
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ClimbableSync);
 		writer.Put((byte)PitonSyncAction.Remove);
 		writer.Put(networkId.OwnerId);
 		writer.Put(networkId.InstanceId);
 
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
-
-		_localHandhold.Remove(networkId);
 	}
 
 	/// <summary>
@@ -763,7 +782,22 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		IDType ownerId = reader.GetIDType();
 		int instanceId = reader.GetInt();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
-		_remoteHandhold.Remove(networkId);
+
+		// 先移除映射,再销毁远程副本,其 OnDestroy 会因 IsOwnedByMe == false 而跳过广播.
+		if (_remoteHandhold.TryGetValue(networkId, out var identity)) {
+			_remoteHandhold.Remove(networkId);
+
+			if (identity != null && identity.gameObject != null) {
+				// 对象可能仍被玩家抓握, 销毁前先释放所有手部引用。
+				if (identity.Handhold != null) {
+					var hands = _handsField(identity.Handhold);
+					while (hands?.Count > 0) hands[0].DropHand();
+				}
+				Object.Destroy(identity.gameObject);
+			}
+		}
+
+		_globalPersistentTable.Remove(networkId);
 	}
 
 	/// <summary>

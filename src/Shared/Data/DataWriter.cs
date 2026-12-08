@@ -1,6 +1,7 @@
 ﻿using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
+using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
 
 namespace WKMPMod.Data;
@@ -61,6 +62,20 @@ public class DataWriter : IDisposable {
 		// 注意:通常不需要清除 _buffer 里的旧数据,
 		// 因为新的写入会通过 _position 覆盖旧数据. 
 	}
+
+	#region[指针直写]
+
+	public unsafe void WriteUnmanaged<T>(T value) where T : unmanaged {
+		int size = sizeof(T);
+		EnsureCapacity(_position + size);
+
+		fixed (byte* ptr = &_buffer[_position]){
+			*(T*)ptr = value;
+		}
+
+		_position += size;
+	}
+	#endregion
 
 	#region[写入基本类型函数]
 
@@ -423,6 +438,5 @@ public class DataWriter : IDisposable {
 	}
 
 	#endregion
-
 }
 

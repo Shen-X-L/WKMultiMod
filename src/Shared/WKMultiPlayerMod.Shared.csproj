@@ -33,6 +33,7 @@
 
 	<PropertyGroup>
 		<ManagedPath>$(GamePath)\White Knuckle_Data\Managed</ManagedPath>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 
 	<ItemGroup>

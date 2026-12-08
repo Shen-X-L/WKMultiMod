@@ -1,10 +1,16 @@
 ﻿using DarkMachine.AI;
 using HarmonyLib;
+using Steamworks;
+using Steamworks.Data;
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Principal;
 using UnityEngine;
 using WKMPMod.Core;
 using WKMPMod.Data;
+using WKMPMod.NetWork;
 using WKMPMod.Patch;
 using WKMPMod.RemotePlayers;
 using WKMPMod.World;
@@ -15,7 +21,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	#region[内部类]
 
 	/// <summary>
-	/// 内部状态机：所有者自行迭代，订阅者根据状态信号驱动表现层
+	/// 内部状态机: 所有者自行迭代，订阅者根据状态信号驱动表现层
 	/// </summary>
 	internal enum TeethState : byte {
 		None,
@@ -60,6 +66,18 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 
 	#endregion
 
+	#region[索敌与仇恨]
+
+	private readonly Dictionary<IDType, float> _threatByPlayer = new();
+
+	private const float MaxTargetDistance = 30.0f;	// 最大索敌距离
+	private const float ThreatDecayPerSecond = 1f;	// 每秒仇恨衰减量
+	private const float ThreatPerDamage = 3.0f;		// 每点伤害转化仇恨倍率
+	private const float DistanceWeight = 1.0f;		// 距离惩罚权重
+	private const float CurrentTargetBonus = 5f;	// 当前锁定目标额外加分
+
+	#endregion
+
 	public TeethSyncFeature(DEN_Teeth teeth, NetworkedGameEntity netEntity) {
 		_teeth = teeth;
 		_net = netEntity;
@@ -67,6 +85,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 			var current = AIStateSyncFeature.OnChangeStateField(_teeth);
 			AIStateSyncFeature.OnChangeStateField(_teeth) = current + OnChangeState;
 		}
+		EventBusNet.OnLobbyMemberLeave += OnLobbyMemberLeave;
 	}
 
 	#region[ISyncFeature 基础实现]
@@ -77,9 +96,11 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		tickTime = 0f;
 		_state = TeethState.None;
 		_killAnimationStarted = false;
+		_threatByPlayer.Clear();
 	}
 
 	public void OnDestroy() {
+		EventBusNet.OnLobbyMemberLeave -= OnLobbyMemberLeave;
 		if (_teeth != null) {
 			var current = AIStateSyncFeature.OnChangeStateField(_teeth);
 			if (current != null) AIStateSyncFeature.OnChangeStateField(_teeth) = current - OnChangeState;
@@ -92,6 +113,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	#region[IFrameUpdateFeature 帧更新实现]
 
 	public void OnUpdate(float deltaTime) {
+		UpdateThreatDecay(deltaTime);
 		tickTime -= deltaTime;
 		if (tickTime < 0f) {
 			tickTime = tickRate;
@@ -104,8 +126,9 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	/// 订阅者成为新的所有者时 恢复原本的状态机
 	/// </summary>
 	private void ResumeOwnerState() {
-		if (!_net.IsOwnedByMe && _teeth.GetCurrentState().name != "wait") {
-			_teeth.ChangeState("wait");
+		if (!_net.IsOwnedByMe) {
+			if(_teeth.GetCurrentState().name != "wait")
+				_teeth.ChangeState("wait");
 			return;
 		}
 		if (_net.IsOwnedByMe && _teeth.GetCurrentState().name != "wait") return;
@@ -145,21 +168,83 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		}
 	}
 
+	private void UpdateThreatDecay(float deltaTime) {
+		if (_threatByPlayer.Count == 0 || ThreatDecayPerSecond <= 0f) return;
+		float decay = ThreatDecayPerSecond * deltaTime;
+		// 直接收集需移除的 key 避免边遍历边改字典
+		List<IDType> toRemove = null;
+		List<(IDType key, float value)> toUpdate = null;
+		foreach (var kvp in _threatByPlayer) {
+			float next = kvp.Value - decay;
+			if (next <= 0.01f) {
+				toRemove ??= new List<IDType>();
+				toRemove.Add(kvp.Key);
+			} else {
+				toUpdate ??= new List<(IDType, float)>();
+				toUpdate.Add((kvp.Key, next));
+			}
+		}
+		// 遍历结束后再修改
+		if (toUpdate != null) for (int i = 0; i < toUpdate.Count; i++)
+			_threatByPlayer[toUpdate[i].key] = toUpdate[i].value;
+
+		if (toRemove != null) for (int i = 0; i < toRemove.Count; i++)
+			_threatByPlayer.Remove(toRemove[i]);
+	}
+
 	/// <summary>
 	/// teeth索敌函数
 	/// </summary>
 	public void TargetCheck() {
-		if (_net == null || !_net.IsOwnedByMe) return;
-		// 无目标: 尝试检测
-		if (!_teeth.targetComponent.HasTarget())
-			_teeth.targetComponent.CheckForTarget(_teeth.transform.position, _teeth.sight.sightDistance, _teeth.sight);
+		if (_net == null || !_net.IsOwnedByMe || _teeth == null || _killAnimationStarted) return;
+		Transform origin = _teeth.transform;	
+		Transform currentTarget = _teeth.target;	// 当前目标
+		// 最佳目标和分数
+		Transform bestTransform = null;
+		float bestScore = float.NegativeInfinity;
+		// 1. 评估本地玩家
+		var localPlayer = ENT_Player.GetPlayer();
+		if (localPlayer != null && !localPlayer.IsDead() && localPlayer.gameObject.activeInHierarchy) {
+			if (TryEvaluateCandidate(localPlayer.transform, MPSteamworks.UserSteamId, out float score) && score > bestScore) {
+				bestScore = score;
+				bestTransform = localPlayer.transform;
+			}
+			MPMain.LogDebug($"target: {localPlayer.gameObject.name} score: {score}");
+		}
+		// 2. 评估远端订阅玩家
+		if (EnemySyncModule.TryGetSubscribers(_net.InstanceId, out var subscribers) && subscribers != null) {
+			foreach (var kvp in RPManager.Instance.Players) {
+				var rp = kvp.Value;
+				if (rp == null || rp.remoteBody == null || !rp.remoteBody.gameObject.activeInHierarchy) continue;
+				if (!subscribers.Contains(rp.PlayerId)) continue;
+				Transform t = rp.remoteBody.transform;
+				// 分数更高且可见
+				if (TryEvaluateCandidate(t, rp.PlayerId, out float score) 
+					&& score > bestScore && _teeth.sight.CanSeeTarget(t)) {
+					bestScore = score;
+					bestTransform = t;
+				}
+				MPMain.LogDebug($"target: {rp.remotePlayer.gameObject.name} score: {score}");
+			}
+		}
+		// 3. 无有效候选时回退默认本地玩家，否则直接赋最高分目标
+		_teeth.target = bestTransform != null ? bestTransform : ENT_Player.GetPlayer()?.transform;
 
-		if (_teeth.targetComponent.HasTarget()) {
-			// 无法记住目标: 设定为玩家
-			if (!_teeth.sight.CanRemember()) {
-				_teeth.targetComponent.target.Clear();
-				_teeth.target = ENT_Player.GetPlayer().transform;
-			} else _teeth.target = _teeth.targetComponent.target.targetTransform;
+		MPMain.LogDebug($"CanSeeTarget: {_teeth.sight.CanSeeTarget(_teeth.target)}");
+
+		bool TryEvaluateCandidate(Transform candidate, IDType playerId, out float score) {
+			score = float.NegativeInfinity;
+			if (candidate == null) return false;
+			// 距离分数 距离>30则不为目标
+			float dist = Vector3.Distance(origin.position, candidate.position);
+			if (dist > MaxTargetDistance) return false;
+			// 仇恨值
+			float threat = _threatByPlayer.TryGetValue(playerId, out float val) ? val : 0f;
+			// 当前目标额外仇恨
+			bool isCurrentTarget = candidate == currentTarget;
+			float bonus = isCurrentTarget ? CurrentTargetBonus : 0f;
+			score = threat - dist * DistanceWeight + bonus;
+			return true;
 		}
 	}
 
@@ -215,7 +300,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	#region[状态切换与发送]
 
 	/// <summary>
-	/// 所有者：状态机切换时同步内部状态并广播钻地阶段变化
+	/// 所有者: 状态机切换时同步内部状态并广播钻地阶段变化
 	/// </summary>
 	public void OnChangeState(string newState) {
 		if (_net == null || !_net.IsOwnedByMe) return;
@@ -367,20 +452,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	/// <summary>
 	/// 所有者命中远端玩家或远端道具时，单播伤害消息给对应目标玩家
 	/// </summary>
-	public static void OnDamage(DEN_Teeth teeth, GameEntity hitEntity, float damage) {
-		if (teeth == null || !EnemySyncModule.Instance.IsEnabled
-			|| !teeth.TryGetComponent<NetworkedGameEntity>(out var identity)
-			|| !identity.IsOwnedByMe) return;
-
-		TeethSyncFeature teethFeature = null;
-		foreach (var feature in identity.CustomSyncFeatures) {
-			if (feature is TeethSyncFeature tempFeature) {
-				teethFeature = tempFeature;
-				break;
-			}
-		}
-		if (teethFeature == null) return;
-
+	public void OnAttackHit(DEN_Teeth teeth, GameEntity hitEntity, float damage) {
 		IDType targetId;
 		if (hitEntity is RemotePlayer remotePlayer) {
 			targetId = remotePlayer.playerId;
@@ -392,9 +464,52 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		}
 
 		EnemySyncModule.Instance.SendCustomFeature(
-			targetId, teethFeature._net.InstanceId, teethFeature.CustomIndex,
+			targetId, _net.InstanceId, CustomIndex,
 			writer => { writer.Put((byte)Message.Damage); writer.Put(damage);},
 			needReply: false);
+	}
+
+	#endregion
+
+	#region[索敌与仇恨]
+
+	/// <summary>
+	/// 玩家离线时移除索敌字典
+	/// </summary>
+	private void OnLobbyMemberLeave(Friend friend) {
+		IDType leftPlayerId = friend.Id;
+		if (leftPlayerId == 0) return;
+
+		_threatByPlayer.Remove(leftPlayerId);
+
+		if (_teeth != null && _teeth.target != null && RPManager.Instance != null) {
+			if (RPManager.Instance.Players.TryGetValue(leftPlayerId, out var rp)
+				&& rp?.remotePlayer != null
+				&& _teeth.target == rp.remotePlayer.transform) {
+				_teeth.target = null;
+			}
+		}
+	}
+
+	/// <summary>
+	/// TEETH受到远程/本地玩家给予的伤害
+	/// </summary>
+	public void OnDamage(Damageable.DamageInfo info) {
+		if (!_net.IsOwnedByMe) return;
+		// 伤害来源ID
+		IDType attackerId;
+		if (info.sourceEntity == null) {
+			return;
+		} else if (info.sourceEntity is ENT_Player entPlayer) {
+			attackerId = MPSteamworks.UserSteamId;
+		} else if (info.sourceEntity is RemotePlayer remotePlayer) {
+			attackerId = remotePlayer.playerId;
+		} else if (info.sourceEntity is RemoteProp remoteProp) {
+			if (remoteProp.remoteEntity == null) return;
+			attackerId = remoteProp.remoteEntity.playerId;
+		} else return;
+		float current = _threatByPlayer.TryGetValue(attackerId, out float t) ? t : 0f;
+		_threatByPlayer[attackerId] = current + info.amount * ThreatPerDamage;
 	}
 
 	#endregion

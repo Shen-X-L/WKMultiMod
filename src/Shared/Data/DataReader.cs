@@ -44,6 +44,25 @@ public class DataReader {
 		_position = Math.Min(_position + byteCount, _data.Length);
 	}
 
+	#region[指针直读]
+
+	public unsafe T ReadUnmanaged<T>() where T : unmanaged {
+		int size = sizeof(T);
+
+		if (_position > _data.Length - size) throw new EndOfStreamException();
+
+		T value;
+
+		fixed (byte* ptr = _data.Span.Slice(_position, size)) {
+			value = *(T*)ptr;
+		}
+
+		_position += size;
+		return value;
+	}
+
+	#endregion
+
 	#region[读取基本类型]
 
 	// 读取 bool (1 字节)

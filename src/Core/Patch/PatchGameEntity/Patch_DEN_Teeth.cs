@@ -2,6 +2,7 @@
 using HarmonyLib;
 using Mono.Cecil.Cil;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -18,10 +19,53 @@ namespace WKMPMod.Patch;
 
 [HarmonyPatch(typeof(DEN_Teeth))]
 public static class Patch_DEN_Teeth {
+	private static readonly AccessTools.FieldRef<DEN_Teeth, bool> _climbing =
+		AccessTools.FieldRefAccess<DEN_Teeth, bool>("climbing");
+	private static readonly AccessTools.FieldRef<DEN_Teeth, Vector3> _facingDir =
+		AccessTools.FieldRefAccess<DEN_Teeth, Vector3>("facingDir");
+	private static readonly Func<DEN_Teeth, Vector3> _getFacingNormal =
+		AccessTools.MethodDelegate<Func<DEN_Teeth, Vector3>>(AccessTools.Method(typeof(DEN_Teeth), "GetFacingNormal"));
+
+
 	[HarmonyPatch(nameof(DEN_Teeth.OnEnable))]
 	[HarmonyPostfix]
-	public static void Patch_OnEnable(DEN_Teeth __instance) {
+	private static void Patch_OnEnable(DEN_Teeth __instance) {
 		EnemySyncModule.Instance?.OnEntityEnabled(__instance);
+	}
+
+	[HarmonyPatch("Animation")]
+	[HarmonyPrefix]
+	private static bool Patch_Animation_Prefix(DEN_Teeth __instance) {
+		if (!MPCore.CanSync || !EnemySyncModule.Instance.IsEnabled) return true;
+		if (!EnemySyncModule.TryGetNetworked(__instance.gameObject.GetInstanceID(), out var netEntity)
+			|| netEntity.IsOwnedByMe) return true;
+		return false;
+	}
+
+	//[HarmonyPatch("Animation")]
+	//[HarmonyPostfix]
+	//private static void Patch_Animation_Postfix(DEN_Teeth __instance) {
+	//	Vector3 facing = _getFacingNormal(__instance);
+	//	MPMain.LogTest($"Postfix\n" +
+	//	$"climbing: {_climbing(__instance)} facingDir: {_facingDir(__instance)} magnitude: {_facingDir(__instance).sqrMagnitude}\n" +
+	//	$"facing: {facing} normal: {facing.normalized}");
+	//}
+
+	/// <summary>
+	/// HOOK Damage
+	/// 主机应用远程伤害时额外记录模块仇恨值
+	/// </summary>
+	[HarmonyPatch(nameof(DEN_Teeth.Damage))]
+	[HarmonyPrefix]
+	private static void Patch_Damage(DEN_Teeth __instance, Damageable.DamageInfo info) {
+		EnemySyncModule.Instance.SendEnemyDamage(__instance, info);
+		if (!EnemySyncModule.TryGetNetworked(__instance.gameObject.GetInstanceID(), out var netEntity)) return;
+		if (!netEntity.IsOwnedByMe) return;
+		foreach (var feature in netEntity.Features)
+			if (feature is TeethSyncFeature teethFeature) { 
+				teethFeature.OnDamage(info);
+				return;
+			}
 	}
 }
 
@@ -120,24 +164,40 @@ public static class Patch_AIC_Teeth_Burrow {
 	#region[HOOK桥接调用]
 
 	private static void BurrowStart(DEN_Teeth teeth) {
-		if (!teeth.TryGetComponent<NetworkedGameEntity>(out var netEntity)) return;
+		if (!MPCore.CanSync || !EnemySyncModule.Instance.IsEnabled) return;
+		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
-			if (feature is TeethSyncFeature teethFeature) teethFeature.OnChangeState("BurrowStart");
+			if (feature is TeethSyncFeature teethFeature){
+				teethFeature.OnChangeState("BurrowStart");
+				return;
+			}
 	}
 	private static void BurrowHide(DEN_Teeth teeth) {
-		if (!teeth.TryGetComponent<NetworkedGameEntity>(out var netEntity)) return;
+		if (!MPCore.CanSync || !EnemySyncModule.Instance.IsEnabled) return;
+		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
-			if (feature is TeethSyncFeature teethFeature) teethFeature.OnChangeState("BurrowHide");
+			if (feature is TeethSyncFeature teethFeature) {
+				teethFeature.OnChangeState("BurrowHide");
+				return;
+			}
 	}
 	private static void BurrowSurface(DEN_Teeth teeth) {
-		if (!teeth.TryGetComponent<NetworkedGameEntity>(out var netEntity)) return;
+		if (!MPCore.CanSync || !EnemySyncModule.Instance.IsEnabled) return;
+		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
-			if (feature is TeethSyncFeature teethFeature) teethFeature.OnChangeState("BurrowSurface");
+			if (feature is TeethSyncFeature teethFeature) {
+				teethFeature.OnChangeState("BurrowSurface");
+				return;
+			}
 	}
 	private static void BurrowEnd(DEN_Teeth teeth) {
-		if (!teeth.TryGetComponent<NetworkedGameEntity>(out var netEntity)) return;
+		if (!MPCore.CanSync || !EnemySyncModule.Instance.IsEnabled) return;
+		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
-			if (feature is TeethSyncFeature teethFeature) teethFeature.OnChangeState("BurrowEnd");
+			if (feature is TeethSyncFeature teethFeature) {
+				teethFeature.OnChangeState("BurrowEnd");
+				return;
+			}
 	}
 
 	#endregion
@@ -147,8 +207,8 @@ public static class Patch_AIC_Teeth_Burrow {
 public static class Patch_AIC_Teeth_Chase {
 	private static readonly FieldInfo TeethField = AccessTools.Field(typeof(AIC_Teeth_Chase), "teeth");
 
-	private static readonly MethodInfo OnDamageMethod = AccessTools.Method(
-		typeof(Patch_AIC_Teeth_Chase), nameof(OnDamage),
+	private static readonly MethodInfo OnAttackHitMethod = AccessTools.Method(
+		typeof(Patch_AIC_Teeth_Chase), nameof(OnAttackHit),
 		new[] { typeof(DEN_Teeth), typeof(GameEntity), typeof(float) });
 
 	private static readonly MethodInfo DamageMethod = AccessTools.Method(
@@ -160,7 +220,7 @@ public static class Patch_AIC_Teeth_Chase {
 	[HarmonyTranspiler]
 	private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions) {
 		if (TeethField == null) throw new MissingFieldException(typeof(AIC_Teeth_Chase).FullName, "teeth");
-		if (OnDamageMethod == null) throw new MissingMethodException(typeof(Patch_AIC_Teeth_Chase).FullName, nameof(OnDamage));
+		if (OnAttackHitMethod == null) throw new MissingMethodException(typeof(Patch_AIC_Teeth_Chase).FullName, nameof(OnAttackHit));
 		if (DamageMethod == null) throw new MissingMethodException(typeof(GameEntity).FullName, nameof(GameEntity.Damage));
 
 		var codes = instructions.ToList();
@@ -197,7 +257,7 @@ public static class Patch_AIC_Teeth_Chase {
 			new CodeInstruction(OpCodes.Ldfld, TeethField),
 			new CodeInstruction(targetLoad.opcode, targetLoad.operand),
 			new CodeInstruction(damageLoad.opcode, damageLoad.operand),
-			new CodeInstruction(OpCodes.Call, OnDamageMethod)
+			new CodeInstruction(OpCodes.Call, OnAttackHitMethod)
 		};
 
 		injected[0].MoveLabelsFrom(targetLoad);
@@ -207,7 +267,14 @@ public static class Patch_AIC_Teeth_Chase {
 		return codes;
 	}
 
-	public static void OnDamage(DEN_Teeth teeth, GameEntity targetEntity, float attackDamage) {
-		TeethSyncFeature.OnDamage(teeth, targetEntity, attackDamage);
+	public static void OnAttackHit(DEN_Teeth teeth, GameEntity targetEntity, float attackDamage) {
+		if (teeth == null || !EnemySyncModule.Instance.IsEnabled
+			|| !EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)
+			|| !netEntity.IsOwnedByMe) return;
+		foreach (var feature in netEntity.CustomSyncFeatures)
+			if (feature is TeethSyncFeature teethFeature) {
+				teethFeature.OnAttackHit(teeth, targetEntity, attackDamage);
+				return;
+			}
 	}
 }

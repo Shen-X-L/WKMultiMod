@@ -114,6 +114,9 @@ public class MPMain : BaseUnityPlugin {
 		[CallerFilePath] string filePath = "") {
 		// 从文件路径中提取出类名(即不带后缀的文件名, 通常约定文件名与类名一致)
 		string className = Path.GetFileNameWithoutExtension(filePath);
-		Logger.LogDebug($"[MP {className}.{member} {number}] {log}");
+		// 从调用者开始
+		var stackTrace = new StackTrace(1, true);
+		string stack = stackTrace.ToString();
+		Logger.LogDebug($"[MP {className}.{member} {number}] {log}\n{stack}");
 	}
 }

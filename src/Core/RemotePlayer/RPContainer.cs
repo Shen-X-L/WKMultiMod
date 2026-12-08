@@ -39,6 +39,7 @@ public class RPContainer {
 
 	private RemoteHand _remoteLeftHand;     // 左手
 	private RemoteHand _remoteRightHand;    // 右手
+	public RemoteProp remoteBody { get; private set; }	// 主要受击GameEntity碰撞箱
 	private RemoteTag _remoteTag;   // 头顶标签
 	public RemotePlayer remotePlayer { get; private set; }  // 本体+受击判断
 	private ObjectTagger[] _objectTaggers;  // 全部标签 (游戏本体交互判定控制)
@@ -292,10 +293,12 @@ public class RPContainer {
 		Transform[] allChildren = instance.GetComponentsInChildren<Transform>(true);
 		// 添加容器引用组件
 		foreach (Transform child in allChildren) {
-			if (child.TryGetComponent<RPContainerRef>(out var containerRef))
-				containerRef.container = this;
-			else if (child.GetComponent<ObjectTagger>() != null)
-				child.gameObject.AddComponent<RPContainerRef>().container = this;
+			if (child.GetComponent<ObjectTagger>() is ObjectTagger tagger) {
+				if (child.TryGetComponent<RPContainerRef>(out var containerRef))
+					containerRef.container = this;
+				else child.gameObject.AddComponent<RPContainerRef>().container = this;
+				if (tagger.HasTag("Body") && child.TryGetComponent<RemoteProp>(out var body)) remoteBody = body;
+			}
 		}
 	}
 

@@ -117,8 +117,7 @@ public class NetworkedGameEntity : MonoBehaviour {
 	private void Update() {
 		// 超时检测: 如果超过 TIMEOUT_DURATION 秒未收到任何网络包, 则取消网络接管
 		if (!IsOwnedByMe && IsNetworkControlled)
-			if (Time.time - _lastDataRecvTime > TIMEOUT_DURATION) 
-				SetNetworkControl(false);
+			if (Time.time - _lastDataRecvTime > TIMEOUT_DURATION) SetNetworkControl(false);
 
 		// 逐帧驱动所有 Feature 自身的 OnUpdate (例如平滑插值)
 		OnFrameUpdate(Time.deltaTime);

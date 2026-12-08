@@ -447,13 +447,25 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 	/// <summary>
 	/// 查询实体订阅者
+	/// <param name="instanceId">全局通过场景id hash生成的InstanceId</param>
+	/// <param name="subscribers">只读订阅者列表</param>
 	/// </summary>
-	public bool TryGetSubscribers(int instanceId, out IReadOnlyList<IDType> subscribers) {
-		if (!_entitySubscribers.TryGetValue(instanceId, out var subscribersSet)) {
+	public static bool TryGetSubscribers(int instanceId, out IReadOnlyList<IDType> subscribers) {
+		if (!Instance._entitySubscribers.TryGetValue(instanceId, out var subscribersSet)) {
 			subscribers = null;
 			return false;
 		}
 		subscribers = subscribersSet.ToArray();
+		return true;
+	}
+
+	/// <summary>
+	/// 
+	/// </summary>
+	/// <param name="unityInstanceId">gameObject.GetInstanceID()的单机InstanceID</param>
+	/// <param name="entity">对应的网络组件</param>
+	public static bool TryGetNetworked(int unityInstanceId, out NetworkedGameEntity entity) {
+		if (!Instance._byInstanceId.TryGetValue(unityInstanceId, out entity) || entity == null) return false;
 		return true;
 	}
 
@@ -1258,7 +1270,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendEnemyDamage"/>
 	/// </summary>
 	private void HandleDamage(IDType senderId, DataReader reader) {
-		int sceneId = reader.GetInt();
+		int instanceId = reader.GetInt();
 		float amount = reader.GetFloat();
 		string type = reader.GetString();
 		List<string> tags = reader.GetStringList();
@@ -1266,7 +1278,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		Vector3 force = reader.GetVector3();
 		bool isSourcePlayer = reader.GetBool();
 
-		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null) return;
+		if (!enemies.TryGetValue(instanceId, out var identity) || identity == null) return;
 		var entity = identity.Entity;
 		if (entity == null) return;
 		// 构建伤害信息并应用

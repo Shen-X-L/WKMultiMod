@@ -33,41 +33,6 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	#endregion
 
-	#region[AITargetComponent初始化反射查找]
-
-	//private static readonly Dictionary<Type, FieldInfo> _targetCompFieldCache = new();
-
-	/// <summary>
-	/// 沿 GameEntity 的继承链查找 AITargetComponent 字段
-	/// </summary>
-	//public static bool TryGetAITargetComponent(GameEntity entity, out AITargetComponent targetComponent) {
-	//	targetComponent = null;
-	//	if (entity == null) return false;
-	//	Type type = entity.GetType();
-	//	// 查表 或 反射获取 FieldInfo (沿继承链向上查找)
-	//	if (!_targetCompFieldCache.TryGetValue(type, out FieldInfo fieldInfo)) {
-	//		for (Type current = type; current != null && current != typeof(object); current = current.BaseType) {
-	//			FieldInfo[] fields = current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
-	//			for (int i = 0; i < fields.Length; i++) {
-	//				if (typeof(AITargetComponent).IsAssignableFrom(fields[i].FieldType)) {
-	//					fieldInfo = fields[i];
-	//					break;
-	//				}
-	//			}
-	//			if (fieldInfo != null) break;
-	//		}
-	//		_targetCompFieldCache[type] = fieldInfo;
-	//	}
-	//	// 如果存在匹配字段且成功取到实例, 直接返回 true
-	//	if (fieldInfo != null && fieldInfo.GetValue(entity) is AITargetComponent result) {
-	//		targetComponent = result;
-	//		return true;
-	//	}
-	//	return false;
-	//}
-
-	#endregion
-
 	#region[远程玩家索敌]
 
 	/// <summary>

@@ -29,7 +29,15 @@ public static class Patch_DEN_Phage {
 	[HarmonyPatch("OnAttackHit")]
 	[HarmonyPrefix]
 	public static void Patch_OnAttackHit(DEN_Phage __instance, GameEntity hitEntity) {
-		PhageSyncFeature.PhageOnAttackHit(__instance, hitEntity);
+		if (!EnemySyncModule.Instance.IsEnabled
+			|| !EnemySyncModule.TryGetNetworked(__instance.gameObject.GetInstanceID(), out var netEntity)
+			|| !netEntity.IsOwnedByMe) return;
+		// 查找噬菌体模块, 发送攻击命中消息
+		foreach (var feature in netEntity.CustomSyncFeatures)
+			if (feature is PhageSyncFeature phageFeature) {
+				phageFeature.PhageOnAttackHit(__instance, hitEntity);
+				return;
+			}
 	}
 
 	[HarmonyPatch(nameof(DEN_Phage.Damage))]

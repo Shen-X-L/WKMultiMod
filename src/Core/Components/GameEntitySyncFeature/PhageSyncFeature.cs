@@ -218,22 +218,13 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 	/// <summary>
 	/// 噬菌体命中玩家 进行 类RPC调用
 	/// </summary>
-	public static void PhageOnAttackHit(DEN_Phage instance, GameEntity hitEntity) {
-		if (!EnemySyncModule.Instance.IsEnabled
-			|| !instance.TryGetComponent<NetworkedGameEntity>(out var identity)
-			|| !identity.IsOwnedByMe) return;
+	public void PhageOnAttackHit(DEN_Phage instance, GameEntity hitEntity) {
 		IDType targetId;
 		if (hitEntity is RemotePlayer remotePlayer) {
 			targetId = remotePlayer.playerId;
 		} else if (hitEntity is RemoteProp remoteProp) {
 			targetId = remoteProp.remoteEntity.playerId;
 		} else return;
-		// 查找噬菌体模块, 发送攻击命中消息
-		foreach (var feature in identity.CustomSyncFeatures) {
-			if (feature is PhageSyncFeature phageFeature) {
-				phageFeature.SendAttackHit(targetId);
-				break;
-			}
-		}
+		SendAttackHit(targetId);
 	}
 }

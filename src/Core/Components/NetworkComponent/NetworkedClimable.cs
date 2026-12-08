@@ -71,7 +71,7 @@ public class NetworkedClimable : MonoBehaviour {
 	private const float POSITION_EPSILON_SQR = 0.0004f;       // 位置变化阈值平方
 	private const float ROTATION_EPSILON = 0.5f;             // 旋转变化阈值 (度)
 	private const float SECURE_AMOUNT_EPSILON = 0.01f;        // 加固值变化阈值
-	// 引用
+															  // 引用
 	public ClimbableData data = new();
 	public CL_Handhold Handhold { get; private set; }
 
@@ -83,6 +83,8 @@ public class NetworkedClimable : MonoBehaviour {
 	}
 
 	private void OnDestroy() {
+		// 必须在注销 Handhold 映射前通知同步模块，确保还能读取网络身份并判断所有权。
+		ClimbableSyncModule.Instance?.OnNetworkedClimableDestroyed(this);
 		ClimbableSyncModule.UnregisterLookup(Handhold);
 	}
 

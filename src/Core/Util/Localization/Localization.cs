@@ -78,11 +78,8 @@ public static class Localization {
 
 		// 加载基础英文文件
 		string enFilePath = Path.Combine(pluginDirectory, $"{FILE_PREFIX}_en.json");
-		if (File.Exists(enFilePath)) {
-			LoadFileToTable(enFilePath, _enTable);
-		} else {
-			MPMain.LogWarning($"[Localization] Base English file not found at: {enFilePath}");
-		}
+		if (File.Exists(enFilePath)) LoadFileToTable(enFilePath, _enTable);
+		else MPMain.LogWarning($"[Localization] Base English file not found at: {enFilePath}");
 		// 加载本地语言文件
 		string language = GetGameLanguage();
 		if (language != "en") {

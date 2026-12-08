@@ -469,7 +469,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// 接收数据: 任意玩家->本机 / 本机->任意玩家 连接成功 -> Player(In/Out)Connected总线
 	/// </summary>
 	public void OnPlayerConnected(SteamId steamId, Connection connection, bool isIncoming) {
-		MPMain.LogTest("MPSteamworks.OnPlayerConnected");
+		MPMain.LogDebug("MPSteamworks.OnPlayerConnected");
 		EventBusNet.NotifyPlayerConnected(steamId);
 	}
 
@@ -604,49 +604,34 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	public async Task<bool> CreateRoomAsync(int maxPlayers = 8, Dictionary<string, string> lobbyData = null) {
 		// 清理全部连接
 		DisconnectAll();
-
 		try {
 			if (!SteamClient.IsValid) {
 				MPMain.LogError(Localization.GetLog("MPSteamworks.SteamClientInvalid"));
 				return false;
 			}
-
-			MPMain.LogTest("MPSW CreateRoom A");
-
+			MPMain.LogDebug("MPSW CreateRoom: SteamClient is valid");
 			// await SteamMatchmaking.CreateLobbyAsync
 			Lobby? lobbyResult = await SteamMatchmaking.CreateLobbyAsync(maxPlayers);
-
 			// 只检查结果并返回,移除所有同步大厅设置和 Socket 创建! 
 			if (!lobbyResult.HasValue) {
 				MPMain.LogError(Localization.GetLog("MPSteamworks.CreateLobbyFailed"));
 				return false;
 			}
-
-			MPMain.LogTest("MPSW CreateRoom B");
-
 			_currentLobby = lobbyResult.Value;
-
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.LobbyCreatedSuccess", _currentLobby.Id.ToString()));
-
 			// 设置大厅信息
 			SetLobbyData(GetDefaultLobbyData());
 			SetLobbyData(lobbyData);
 			_currentLobby.SetPublic();
 			_currentLobby.SetJoinable(true);
 			_currentLobby.Owner = new Friend(SteamClient.SteamId);
-
-			MPMain.LogTest("MPSW CreateRoom C");
-
+			MPMain.LogDebug("MPSW CreateRoom: Set Lobby Success");
 			// 获取Socket
 			CreateListeningSocket();
-
-			MPMain.LogTest("MPSW CreateRoom D");
-
+			MPMain.LogDebug("MPSW CreateRoom: Create Listening Socket Success");
 			// 刷新大厅数据
 			RefreshLobbyData();
-
-			MPMain.LogTest("MPSW CreateRoom E");
-
+			MPMain.LogDebug("MPSW CreateRoom: Refresh Lobby Data Success");
 			return true; // 成功
 		} catch (Exception ex) {
 			MPMain.LogError(Localization.GetLog("MPSteamworks.CreateLobbyException", ex.Message));
@@ -660,37 +645,23 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	public async Task<bool> JoinRoomAsync(Lobby lobby) {
 		// 清理全部连接
 		DisconnectAll();
-
 		try {
-			MPMain.LogTest("MPSW JoinRoom A");
-
+			MPMain.LogDebug("MPSW JoinRoom: Start Join Lobby");
 			// 核心改变:直接 await 任务
 			RoomEnter result = await lobby.Join();
-
-			MPMain.LogTest("MPSW JoinRoom B");
-
+			MPMain.LogDebug("MPSW JoinRoom: Join Lobby End");
 			// 检查 RoomEnter 结果
-			if (result != RoomEnter.Success) {
+			if (result != RoomEnter.Success) 
 				throw new Exception($"Failed to join Steam lobby: {result.ToString()}");
-			}
-
 			_currentLobby = lobby;
-			string roomName = LobbyName
-				?? Localization.GetLog("MPSteamworks.NullLobbyName");
+			string roomName = LobbyName ?? Localization.GetLog("MPSteamworks.NullLobbyName");
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.JoinLobbySuccess", roomName));
-
-			MPMain.LogTest("MPSW JoinRoom C");
-
 			// 获取Socket
 			CreateListeningSocket();
-
-			MPMain.LogTest("MPSW JoinRoom D");
-
+			MPMain.LogDebug("MPSW JoinRoom: Create Listening Socket Success");
 			// 刷新大厅数据
 			RefreshLobbyData();
-
-			MPMain.LogTest("MPSW JoinRoom E");
-
+			MPMain.LogDebug("MPSW JoinRoom: Refresh Lobby Data Success");
 			return true;
 
 		} catch (Exception ex) {
@@ -1039,11 +1010,10 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	// 有玩家已经接入
 	void ISocketManager.OnConnected(Connection connection, ConnectionInfo info) {
 		var steamId = info.Identity.SteamId;
-		MPMain.LogInfo(Localization.GetLog("MPSteamworks.PlayerConnected", steamId.ToString(), connection.Id, info.State));
 		_allConnections[steamId] = connection;
 		StopConnectionCoroutine(steamId);
 		HasConnections = true;
-		MPMain.LogTest("ISocketManager.MPSteamworks.OnConnected");
+		MPMain.LogInfo(Localization.GetLog("MPSteamworks.PlayerConnected", steamId.ToString(), connection.Id, info.State));
 		EventBusNet.NotifyPlayerConnected(steamId);
 	}
 
@@ -1074,12 +1044,11 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		// 连接已建立
 		public override void OnConnected(ConnectionInfo info) {
 			SteamId steamId = info.Identity.SteamId;
-			MPMain.LogInfo(Localization.GetLog("MPSteamworks.AlreadyActiveConnected", steamId.ToString(), info.State));
 			_instance._outgoingConnections[steamId] = this;
 			_instance._allConnections[steamId] = this.Connection;
 			Instance.StopConnectionCoroutine(steamId);
 			Instance.HasConnections = true;
-			MPMain.LogTest("SteamConnectionManager.OnConnected");
+			MPMain.LogInfo(Localization.GetLog("MPSteamworks.AlreadyActiveConnected", steamId.ToString(), info.State));
 			EventBusNet.NotifyPlayerConnected(steamId);
 		}
 

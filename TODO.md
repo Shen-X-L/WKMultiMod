@@ -1,6 +1,8 @@
 DEN_Teeth隐藏disableAI
 
-优化TEETH索敌 使用临近选择和仇恨值?
+难绷朝向向量靠tmd线性插值 
+GetFacingNormal为什么会突然为y轴骤减 气笑了 levelMask = 65536 = 2^16 只检测Navmesh
+HandleRemoteDamage死不了???
 
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation
@@ -12,6 +14,8 @@ DEN_VentThing.SetTarget
 DEN_Remains_Active
 DEN_RatKing
 只索敌主玩家
+
+岩钉爱好者可用拔出自动钻头, 拔出后其他玩家没有删除对应攀爬物 HandholdModule_GrantItemOnRelease
 
 生物同步模块生物激活关闭先经过合并消除后再进行身份注册
 
