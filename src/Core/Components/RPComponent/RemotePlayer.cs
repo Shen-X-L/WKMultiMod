@@ -81,10 +81,10 @@ public class RemotePlayer : GameEntity {
 		transform.rotation = rotation;
 	}
 
-	public void UpdateFromPlayerData(ref PlayerData playerData) {
+	public void UpdateFromPlayerData(ref PlayerUnmanagedData playerData) {
 		_isTeleporting = false;
-		_targetPosition = playerData.Position;
-		transform.rotation = playerData.Rotation;
+		_targetPosition = playerData.position;
+		transform.rotation = playerData.rotation;
 	}
 
 	// 统一重写 GameEntity 的 Teleport, 彻底避免位移与平滑算法冲突

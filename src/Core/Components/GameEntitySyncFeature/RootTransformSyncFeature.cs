@@ -77,9 +77,9 @@ public class RootTransformSyncFeature : IStateSyncFeature, IFrameUpdateFeature {
 	}
 
 	public void ReadState(DataReader reader) {
-		_targetPosition = reader.GetVector3();
-		_targetRotation = reader.GetQuaternion();
-		float hp = reader.GetFloat();
+		_targetPosition = reader.Get<Vector3>();
+		_targetRotation = reader.Get<Quaternion>();
+		float hp = reader.Get<float>();
 
 		if (_entity != null && !float.IsNaN(hp)) _entity.health = hp;
 	}
@@ -108,9 +108,9 @@ public class RootTransformSyncFeature : IStateSyncFeature, IFrameUpdateFeature {
 	}
 
 	public void ReadInitialState(DataReader reader) {
-		_targetPosition = reader.GetVector3();
-		_targetRotation = reader.GetQuaternion();
-		float hp = reader.GetFloat();
+		_targetPosition = reader.Get<Vector3>();
+		_targetRotation = reader.Get<Quaternion>();
+		float hp = reader.Get<float>();
 
 		// 新玩家或对象生成时, 直接瞬移到位, 防止从原点插值过去
 		if (_transform != null) {

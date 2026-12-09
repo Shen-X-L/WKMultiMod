@@ -73,8 +73,8 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 
 	public void ReadState(DataReader reader) {
 		if (_phage == null) return;
-		byte state = reader.GetByte();
-		Quaternion remoteRot = reader.GetQuaternion();
+		byte state = reader.Get<byte>();
+		Quaternion remoteRot = reader.Get<Quaternion>();
 		_canSeeTarget = (state & 1) != 0;
 		_canRememberTarget = (state & 2) != 0;
 		Patch_DEN_Phage.canSeeTargetField(_phage) = _canSeeTarget;
@@ -89,7 +89,7 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 
 	public byte CustomIndex { get; set; }
 	public void HandleCustomMessage(IDType senderId, DataReader reader, bool needReply) {
-		var message = (Message)reader.GetByte();
+		var message = (Message)reader.Get<byte>();
 		switch (message) {
 			case Message.AttackHit:
 				HandleAttackHit(senderId);

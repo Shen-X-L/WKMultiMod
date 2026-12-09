@@ -191,40 +191,33 @@ public class MPPacketRouter {
 	#endregion
 
 	#region[数据转换+路由]
+
 	public static void Route(IDType connectionId, ArraySegment<byte> data) {
 		// 确保数据足够读取一个整数(数据包类型)
 		if (data.Array == null || data.Count < 18) return;
-
 		// 直接解析头部
 		ReadOnlySpan<byte> span = data;
 		// 发送方ID
 		var (senderId, targetId, packetType) = PeekHeader(data);
-
 		// 转发:目标不是我,也不是广播,也不是特殊判断ID
 		if (targetId != MPSteamworks.UserSteamId
 			&& targetId != MPProtocol.BroadcastId
 			&& targetId != MPProtocol.SpecialId) {
-
 			ProcessForwardToPeer(targetId, (PacketType)packetType, data);
 			return; // 结束
 		}
-
 		// 广播:如果是广播,且不是我发出的
 		if (targetId == MPProtocol.BroadcastId
 			&& senderId != MPSteamworks.UserSteamId) {
-
 			// P2P直连模式不需要进行广播包转发
 			//ProcessBroadcastExcept(senderId, data);
 			// 继续执行,因为主机也要处理广播包
 		}
-
 		if (packetType < 0 || packetType >= FastHandlers.Length || FastHandlers[packetType] == null) {
 			MPMain.LogError(Localization.GetLog("MPPacketRouter.NoServiceFound", packetType));
 			return;
 		}
-
 		var reader = GetReader(data.Slice(MPProtocol.HeaderSize));
-
 		try {
 			FastHandlers[packetType](senderId, reader);
 		} catch (Exception e) {
@@ -235,9 +228,11 @@ public class MPPacketRouter {
 			}
 		}
 	}
+
 	#endregion
 
 	#region[网络发送工具类]
+
 	/// <summary>
 	/// 转发网络数据包到指定的客户端
 	/// </summary>
@@ -256,13 +251,10 @@ public class MPPacketRouter {
 		// 直接从 segment 获取偏移和长度
 		int offset = data.Offset;
 		int count = data.Count;
-
 		// 解析类型
 		PacketType type = (PacketType)ReadUInt16LittleEndian(data.AsSpan(16, 2));
-
 		SendType st = (type == PacketType.PlayerDataUpdate)
 			? SendType.Unreliable : SendType.Reliable;
-
 		// 将全套参数传给底层
 		MPSteamworks.Instance.Broadcast(data.Array, offset, count, st);
 	}
@@ -275,16 +267,14 @@ public class MPPacketRouter {
 		// 直接从 segment 获取偏移和长度
 		int offset = data.Offset;
 		int count = data.Count;
-
 		// 解析类型
 		PacketType type = (PacketType)ReadUInt16LittleEndian(data.AsSpan(16, 2));
-
 		SendType st = (type == PacketType.PlayerDataUpdate)
 			? SendType.Unreliable : SendType.Reliable;
-
 		// 将全套参数传给底层
 		MPSteamworks.Instance.BroadcastExcept(senderId, data.Array, offset, count, st);
 	}
+
 	#endregion
 
 }

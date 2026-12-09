@@ -4,7 +4,7 @@ using WKMPMod.World;
 
 namespace WKMPMod.Components;
 
-public class NetworkedItem : MonoBehaviour,INetworkedObject {
+public class NetworkedItem : MonoBehaviour, INetworkedObject {
 
 	#region[网络状态属性]
 

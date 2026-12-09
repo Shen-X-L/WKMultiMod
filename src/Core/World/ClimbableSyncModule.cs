@@ -166,6 +166,12 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 
 	#region[生命周期函数]
 
+	// 激活ClimbableData静态构造
+	static ClimbableSyncModule() {
+		DataReader.Register<ClimbableData>(ClimbableData.Deserialize);
+		DataWriter.Register<ClimbableData>(ClimbableData.Serialize);
+	}
+
 	/// <summary>
 	/// 完全重置攀爬物同步状态: 停止重建协程, 清空字典与缓存, 重置标志.
 	/// </summary>
@@ -263,7 +269,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		var module = Instance;
 		if (module == null || !module.IsEnabled) return;
 
-		var action = (PitonSyncAction)reader.GetByte();
+		var action = (PitonSyncAction)reader.Get<byte>();
 		if (action != PitonSyncAction.Update) MPMain.LogDebug(action.ToString());
 		try {
 			switch (action) {
@@ -465,7 +471,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 			var writer = GetWriter(MPSteamworks.UserSteamId, clientId, PacketType.ClimbableSync);
 			writer.Put((byte)PitonSyncAction.CreateChunk);
 			writer.Put((ushort)count);
-			for (int i = 0; i < count; i++) writer.Put(itemsToSend[index + i]);
+			for (int i = 0; i < count; i++) writer.Write(itemsToSend[index + i]);
 			MPSteamworks.Instance.SendToPeer(clientId, writer, SendType.Reliable);
 			index += count;
 			yield return null;
@@ -591,7 +597,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ClimbableSync);
 		writer.Put((byte)PitonSyncAction.Create);
-		writer.Put(identity.data);
+		writer.Write(identity.data);
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
 	}
 
@@ -739,7 +745,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastCreate"/>
 	/// </summary>
 	public void HandleCreate(IDType senderId, DataReader reader) {
-		var data = reader.Get<ClimbableData>();
+		var data = reader.Read<ClimbableData>();
 		CreateNetworkClimbable(ref data);
 	}
 
@@ -748,15 +754,15 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastUpdate"/>
 	/// </summary>
 	public void HandleUpdate(DataReader reader) {
-		byte count = reader.GetByte();
+		byte count = reader.Get<byte>();
 		ApplyingRemoteState = true;
 		try {
 			for (int i = 0; i < count; i++) {
-				IDType ownerId = reader.GetIDType();
-				int instanceId = reader.GetInt();
-				Vector3 position = reader.GetVector3();
-				Quaternion rotation = reader.GetQuaternion();
-				float secureAmount = reader.GetFloat();
+				IDType ownerId = reader.Get<IDType>();
+				int instanceId = reader.Get<int>();
+				Vector3 position = reader.Get<Vector3>();
+				Quaternion rotation = reader.Get<Quaternion>();
+				float secureAmount = reader.Get<float>();
 				bool secure = reader.GetBool();
 
 				var networkId = new NetworkObjectId(ownerId, instanceId);
@@ -779,8 +785,8 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastRemove"/>
 	/// </summary>
 	public void HandleRemove(DataReader reader) {
-		IDType ownerId = reader.GetIDType();
-		int instanceId = reader.GetInt();
+		IDType ownerId = reader.Get<IDType>();
+		int instanceId = reader.Get<int>();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
 
 		// 先移除映射,再销毁远程副本,其 OnDestroy 会因 IsOwnedByMe == false 而跳过广播.
@@ -805,10 +811,10 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastHammerIn"/>
 	/// </summary>
 	public void HandlePitonHammerIn(DataReader reader) {
-		IDType ownerId = reader.GetIDType();
-		int instanceId = reader.GetInt();
+		IDType ownerId = reader.Get<IDType>();
+		int instanceId = reader.Get<int>();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
-		float amount = reader.GetFloat();
+		float amount = reader.Get<float>();
 
 		if (!_localHandhold.TryGetValue(networkId, out var identity) || identity == null || identity.Handhold == null) return;
 
@@ -828,8 +834,8 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastBreak"/>
 	/// </summary>
 	public void HandlePitonBreak(DataReader reader) {
-		IDType ownerId = reader.GetIDType();
-		int instanceId = reader.GetInt();
+		IDType ownerId = reader.Get<IDType>();
+		int instanceId = reader.Get<int>();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
 		// 回收非同步掉落物
 		for (int i = _breakItemObject.Count - 1; i >= 0; i--) {
@@ -858,8 +864,8 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendBreakRequest"/>
 	/// </summary>
 	public void HandlePitonBreakRequest(DataReader reader) {
-		IDType ownerId = reader.GetIDType();
-		int instanceId = reader.GetInt();
+		IDType ownerId = reader.Get<IDType>();
+		int instanceId = reader.Get<int>();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
 
 		if (!_localHandhold.TryGetValue(networkId, out var identity) || identity == null) {
@@ -892,9 +898,9 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendCreateChunksRoutine"/>
 	/// </summary>
 	public void HandleCreateChunk(DataReader reader) {
-		ushort count = reader.GetUShort();
+		ushort count = reader.Get<ushort>();
 		for (int i = 0; i < count; i++) {
-			var data = reader.Get<ClimbableData>();
+			var data = reader.Read<ClimbableData>();
 			CreateNetworkClimbable(ref data);
 		}
 	}
@@ -917,10 +923,10 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendWeaken"/>
 	/// </summary>
 	public void HandleWeaken(DataReader reader) {
-		IDType ownerId = reader.GetIDType();
-		int instanceId = reader.GetInt();
+		IDType ownerId = reader.Get<IDType>();
+		int instanceId = reader.Get<int>();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
-		float weakenTime = reader.GetFloat();
+		float weakenTime = reader.Get<float>();
 
 		if (!_localHandhold.TryGetValue(networkId, out var identity) || identity == null) return;
 		var handhold = identity.Handhold;

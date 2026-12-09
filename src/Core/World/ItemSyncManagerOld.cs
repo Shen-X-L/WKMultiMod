@@ -481,7 +481,7 @@
 //	/// 处理接收到的物品同步消息.
 //	/// </summary>
 //	public static void HandleItemState(IDType senderId, DataReader reader) {
-//		var action = (ItemSyncAction)reader.GetByte();
+//		var action = (ItemSyncAction)reader.Get<byte>();
 
 //		try {
 //			switch (action) {
@@ -844,9 +844,9 @@
 
 //		var networkId = reader.GetString();
 //		var prefabKey = reader.GetString();
-//		var position = reader.GetVector3();
-//		var rotation = reader.GetQuaternion();
-//		var velocity = reader.GetVector3();
+//		var position = reader.Get<Vector3>();
+//		var rotation = reader.Get<Quaternion>();
+//		var velocity = reader.Get<Vector3>();
 //		var isDropSpawn = reader.GetBool();
 
 //		if (string.IsNullOrEmpty(networkId) || string.IsNullOrEmpty(prefabKey)) return;
@@ -944,9 +944,9 @@
 //		if (!MPSteamworks.IsHost) return;
 
 //		var prefabKey = reader.GetString();
-//		var position = reader.GetVector3();
-//		var rotation = reader.GetQuaternion();
-//		var velocity = reader.GetVector3();
+//		var position = reader.Get<Vector3>();
+//		var rotation = reader.Get<Quaternion>();
+//		var velocity = reader.Get<Vector3>();
 
 //		if (string.IsNullOrEmpty(prefabKey)) return;
 

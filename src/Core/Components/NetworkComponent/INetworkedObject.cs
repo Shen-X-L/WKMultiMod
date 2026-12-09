@@ -13,24 +13,22 @@ public enum NetworkOwnership : byte {
 	Remote	// 其他人是所有者
 }
 
-public readonly struct NetworkObjectId : IEquatable<NetworkObjectId> , INetworkSerializable<NetworkObjectId> {
+public readonly struct NetworkObjectId : IEquatable<NetworkObjectId> {
 	public readonly IDType OwnerId;
 	public readonly int InstanceId;
-	public readonly NetworkOwnership Ownership;
+	public readonly NetworkOwnership Ownership => OwnerId == 0
+			? NetworkOwnership.None
+			: (UserId != 0 && OwnerId == UserId ? NetworkOwnership.Local : NetworkOwnership.Remote);
 	public static IDType UserId;
 
 	public NetworkObjectId(IDType ownerId, int instanceId) {
 		OwnerId = ownerId;
 		InstanceId = instanceId;
-		Ownership = ownerId == 0 
-			? NetworkOwnership.None
-			: (UserId != 0 && ownerId == UserId ? NetworkOwnership.Local : NetworkOwnership.Remote);
 	}
 
 	public NetworkObjectId(int instanceId) {
 		OwnerId = UserId;
 		InstanceId = instanceId;
-		Ownership = NetworkOwnership.Local;
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -68,18 +66,6 @@ public readonly struct NetworkObjectId : IEquatable<NetworkObjectId> , INetworkS
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public static bool operator !=(NetworkObjectId left, NetworkObjectId right)
 		=> left.InstanceId != right.InstanceId || left.OwnerId != right.OwnerId;
-
-	public void Serialize(DataWriter writer) {
-		writer.Put((ulong)OwnerId);
-		writer.Put(InstanceId);
-	}
-
-	public NetworkObjectId Deserialize(DataReader reader) {
-		IDType ownerId = reader.GetULong();
-		int instanceId = reader.GetInt();
-
-		return new NetworkObjectId(ownerId, instanceId);
-	}
 }
 
 public interface INetworkedObject {

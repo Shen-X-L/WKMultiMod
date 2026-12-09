@@ -13,8 +13,8 @@ public static class EventBusGame {
 	#region[游戏事件]
 
 	// 游戏事件: 广播位置
-	public static event Action<PlayerData> OnPlayerMove;
-	public static void NotifyPlayerMove(PlayerData playerData) => OnPlayerMove(playerData);
+	public static event Action<PlayerUnmanagedData> OnPlayerMove;
+	public static void NotifyPlayerMove(PlayerUnmanagedData playerData) => OnPlayerMove(playerData);
 
 	/// <summary>
 	/// 游戏组件事件: 受到攻击 订阅者:<br/>

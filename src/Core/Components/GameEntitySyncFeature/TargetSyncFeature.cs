@@ -160,7 +160,7 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 
 	public byte CustomIndex { get; set; }
 	public void HandleCustomMessage(ulong senderId,DataReader reader,bool needReply) {
-		var message = (Message)reader.GetByte();
+		var message = (Message)reader.Get<byte>();
 		var player = ENT_Player.GetPlayer();
 		switch (message) {
 			case Message.Acquire: {

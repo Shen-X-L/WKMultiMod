@@ -195,7 +195,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		var module = Instance;
 		if (module == null || !module.IsEnabled) return;
 
-		var action = (SceneItemSyncAction)reader.GetByte();
+		var action = (SceneItemSyncAction)reader.Get<byte>();
 		MPMain.LogDebug("SceneItem" + action.ToString());
 		try {
 			switch (action) {
@@ -360,7 +360,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastSceneRemove"/>
 	/// </summary>
 	public void HandleSceneRemove(IDType senderId, DataReader reader) {
-		int instanceId = reader.GetInt();
+		int instanceId = reader.Get<int>();
 		if (instanceId == 0) return;
 		// 是主机 记录该玩家所在队伍的销毁项
 		if (MPSteamworks.IsHost) {
@@ -382,10 +382,10 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 发送函数: <see cref="SendTombstoneChunksCoroutine"/>
 	/// </summary>
 	public void HandleSceneRemoveChunk(DataReader reader) {
-		int count = reader.GetInt();
+		int count = reader.Get<int>();
 		MPMain.LogInfo($"[MP ItemSync] Received Tombstone Chunk with {count} items.");
 		for (int i = 0; i < count; i++) {
-			int instanceId = reader.GetInt();
+			int instanceId = reader.Get<int>();
 			ProcessSceneItemRemoval(instanceId);
 		}
 	}
@@ -418,7 +418,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastToDropped"/>
 	/// </summary>
 	private void HandleSceneToDropped(IDType senderId, DataReader reader) {
-		int instanceId = reader.GetInt();
+		int instanceId = reader.Get<int>();
 		if (instanceId == 0) return;
 		// 是主机 记录该玩家所在队伍的销毁项
 		if (MPSteamworks.IsHost) {
@@ -900,7 +900,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	public static void HandleItemState(IDType senderId, DataReader reader) {
 		var module = Instance;
 		if (module == null || !module.IsEnabled) return;
-		var action = (DroppedItemSyncAction)reader.GetByte();
+		var action = (DroppedItemSyncAction)reader.Get<byte>();
 		if (action != DroppedItemSyncAction.UpdateTransform)
 			MPMain.LogDebug("DroppedItem" + action.ToString());
 		try {
@@ -1078,9 +1078,9 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	private void HandleDropCreate(IDType senderId, DataReader reader) {
 		var networkId = reader.Get<NetworkObjectId>();
 		var prefabKey = reader.GetString();
-		var position = reader.GetVector3();
-		var rotation = reader.GetQuaternion();
-		var velocity = reader.GetVector3();
+		var position = reader.Get<Vector3>();
+		var rotation = reader.Get<Quaternion>();
+		var velocity = reader.Get<Vector3>();
 		// ID为空或预制体不存在
 		if (networkId.InstanceId == 0 || string.IsNullOrEmpty(prefabKey)) return;
 
@@ -1149,7 +1149,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	private void HandleRemove(IDType senderId, DataReader reader) {
 		var networkId = reader.Get<NetworkObjectId>();
-		var holderId = reader.GetULong();
+		var holderId = reader.Get<ulong>();
 		// 与目标队伍间没有启用物品同步
 		if (!RPManager.Instance.GetPlayerRuleValue(senderId, RuleType.SyncDropItem)|| networkId.InstanceId == 0) return;
 		// 己拾起了自己的物品
@@ -1226,8 +1226,8 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	private void HandleTransferConfirm(DataReader reader) {
 		var oldNetworkId = reader.Get<NetworkObjectId>();
-		var oldOwnerId = reader.GetULong();
-		var newOwnerId = reader.GetULong();
+		var oldOwnerId = reader.Get<ulong>();
+		var newOwnerId = reader.Get<ulong>();
 		// 与目标队伍间没有启用物品同步
 		if (oldOwnerId != default && !RPManager.Instance.GetPlayerRuleValue(oldOwnerId, RuleType.SyncDropItem)) return;
 		// 物品不存在
@@ -1270,12 +1270,12 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastUpdateTransformBatch"/>
 	/// </summary>
 	private void HandleUpdateTransform(DataReader reader) {
-		byte count = reader.GetByte();
+		byte count = reader.Get<byte>();
 		for (int i = 0; i < count; i++) {
 			var networkId = reader.Get<NetworkObjectId>();
-			Vector3 pos = reader.GetVector3();
-			Quaternion rot = reader.GetQuaternion();
-			Vector3 vel = reader.GetVector3();
+			Vector3 pos = reader.Get<Vector3>();
+			Quaternion rot = reader.Get<Quaternion>();
+			Vector3 vel = reader.Get<Vector3>();
 
 			if (_p2pItems.TryGetValue(networkId, out var identity) && identity != null)
 				identity.ApplyRemoteState(pos, rot, vel);

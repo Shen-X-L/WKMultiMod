@@ -447,14 +447,11 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			try {
 				// 使用 ArraySegment 包装
 				var segment = new ArraySegment<byte>(message.Data, 0, message.Length);
-
 				// 触发总线
 				EventBusNet.NotifyReceive(message.SenderId, segment);
-
 				processedCount++;
 			} catch (Exception ex) {
 				MPMain.LogError(Localization.GetLog("MPSteamworks.MessageQueueException", ex.Message));
-
 			} finally {
 				// 数据归还缓冲区
 				_messagePool.Return(message.Data);

@@ -284,6 +284,15 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 	#endregion
 
+	#region[生命周期函数]
+
+	static ProjectileSyncModule() {
+		DataReader.Register<ProjectileData>(ProjectileData.Deserialize);
+		DataWriter.Register<ProjectileData>(ProjectileData.Serialize);
+	}
+
+	#endregion
+
 	#region[API]
 
 	/// <summary>
@@ -294,7 +303,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		var module = Instance;
 		if (module == null || !module.IsEnabled) return;
 
-		var action = (ProjectileSyncAction)reader.GetByte();
+		var action = (ProjectileSyncAction)reader.Get<byte>();
 		if (action != ProjectileSyncAction.MotionSnapshot) MPMain.LogDebug(action.ToString());
 		try {
 			switch (action) {
@@ -459,7 +468,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 		var data = ProjectileData.CaptureProjectileData(projectile);
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
 		writer.Put((byte)ProjectileSyncAction.Initialize);
-		writer.Put(data);
+		writer.Write(data);
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
 	}
 
@@ -531,7 +540,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastInitialize"/>
 	/// </summary>
 	private void HandleInitialize(IDType senderId, DataReader reader) {
-		reader.GetOut<ProjectileData>(out var data);
+		var data = reader.Read<ProjectileData>();
 		var key = new NetworkObjectId(senderId, data.uniqueId);
 		// 防止重复初始化
 		if (_remoteProjectileDic.TryGetValue(key, out var existing)) {
@@ -579,11 +588,11 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastRicochet"/>
 	/// </summary>
 	private void HandleRicochet(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
-		Vector3 position = reader.GetVector3();
-		Quaternion rotation = reader.GetQuaternion();
-		Vector3 velocity = reader.GetVector3();
-		int bounces = reader.GetInt();
+		int uniqueId = reader.Get<int>();
+		Vector3 position = reader.Get<Vector3>();
+		Quaternion rotation = reader.Get<Quaternion>();
+		Vector3 velocity = reader.Get<Vector3>();
+		int bounces = reader.Get<int>();
 		// 查找对应投射物
 		var key = new NetworkObjectId(senderId, uniqueId);
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null) return;
@@ -599,13 +608,13 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastCreateHitEffect"/>
 	/// </summary>
 	private void HandleCreateHitEffect(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
-		Vector3 position = reader.GetVector3();
-		Quaternion rotation = reader.GetQuaternion();
+		int uniqueId = reader.Get<int>();
+		Vector3 position = reader.Get<Vector3>();
+		Quaternion rotation = reader.Get<Quaternion>();
 		bool destroyOnHit = reader.GetBool();
-		Vector3 hitPosition = reader.GetVector3();
-		Vector3 hitNormal = reader.GetVector3();
-		int effectIndex = reader.GetInt();
+		Vector3 hitPosition = reader.Get<Vector3>();
+		Vector3 hitNormal = reader.Get<Vector3>();
+		int effectIndex = reader.Get<int>();
 		// 查找对应投射物
 		var key = new NetworkObjectId(senderId, uniqueId);
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null) return;
@@ -650,7 +659,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastParentHitItem"/>
 	/// </summary>
 	private void HandleParentHitItem(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
+		int uniqueId = reader.Get<int>();
 		var key = new NetworkObjectId(senderId, uniqueId);
 		DestroyRemoteProjectile(key);
 	}
@@ -660,7 +669,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastOnDestroy"/>
 	/// </summary>
 	private void HandleOnDestroy(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
+		int uniqueId = reader.Get<int>();
 		var key = new NetworkObjectId(senderId, uniqueId);
 		DestroyRemoteProjectile(key);
 	}
@@ -740,7 +749,7 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ProjectileSync);
 		writer.Put((byte)ProjectileSyncAction.GrappleCreate);
-		writer.Put(data);
+		writer.Write(data);
 		writer.Put(handIndex);
 
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
@@ -791,8 +800,8 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastGrappleCreate"/>
 	/// </summary>
 	private void HandleGrappleCreate(IDType senderId, DataReader reader) {
-		reader.GetOut<ProjectileData>(out var data);
-		byte handIndex = reader.GetByte();
+		var data = reader.Read<ProjectileData>();
+		byte handIndex = reader.Get<byte>();
 		var key = new NetworkObjectId(senderId, data.uniqueId);
 		if (_remoteProjectileDic.TryGetValue(key, out var existing)) {
 			if (existing != null) return;
@@ -836,12 +845,12 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastGrappleState"/>
 	/// </summary>
 	private void HandleGrappleState(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
-		var state = (ProjectileSyncState)reader.GetByte();
+		int uniqueId = reader.Get<int>();
+		var state = (ProjectileSyncState)reader.Get<byte>();
 
-		Vector3 position = reader.GetVector3();
-		Quaternion rotation = reader.GetQuaternion();
-		Vector3 velocity = reader.GetVector3();
+		Vector3 position = reader.Get<Vector3>();
+		Quaternion rotation = reader.Get<Quaternion>();
+		Vector3 velocity = reader.Get<Vector3>();
 
 		var key = new NetworkObjectId(senderId, uniqueId);
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null) return;
@@ -859,9 +868,9 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastGrappleLatched"/>
 	/// </summary>
 	private void HandleGrappleLatched(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
-		Vector3 position = reader.GetVector3();
-		Quaternion rotation = reader.GetQuaternion();
+		int uniqueId = reader.Get<int>();
+		Vector3 position = reader.Get<Vector3>();
+		Quaternion rotation = reader.Get<Quaternion>();
 
 		var key = new NetworkObjectId(senderId, uniqueId);
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile) || projectile == null
@@ -954,13 +963,13 @@ public class ProjectileSyncModule : Singleton<ProjectileSyncModule>, ISyncModule
 	/// 发送函数: <see cref="BroadcastMotionSync"/>
 	/// </summary>
 	private void HandleMotionSync(IDType senderId, DataReader reader) {
-		int uniqueId = reader.GetInt();
-		uint sequence = reader.GetUInt();
-		var state = (ProjectileSyncState)reader.GetByte();
+		int uniqueId = reader.Get<int>();
+		uint sequence = reader.Get<uint>();
+		var state = (ProjectileSyncState)reader.Get<byte>();
 
-		Vector3 position = reader.GetVector3();
-		Quaternion rotation = reader.GetQuaternion();
-		Vector3 velocity = reader.GetVector3();
+		Vector3 position = reader.Get<Vector3>();
+		Quaternion rotation = reader.Get<Quaternion>();
+		Vector3 velocity = reader.Get<Vector3>();
 
 		var key = new NetworkObjectId(senderId, uniqueId);
 		if (!_remoteProjectileDic.TryGetValue(key, out var projectile)

@@ -8,7 +8,7 @@ namespace WKMPMod.Components;
 /// <summary>
 /// 可攀爬物体的持久化数据结构 (脱离 MonoBehaviour 独立存在)
 /// </summary>
-public struct ClimbableData : INetworkSerializable<ClimbableData> {
+public struct ClimbableData {
 	public NetworkObjectId NetworkId;
 	public string prefabKey;
 
@@ -28,30 +28,29 @@ public struct ClimbableData : INetworkSerializable<ClimbableData> {
 		this.secureAmount = secureAmount;
 	}
 
-	public void Serialize(DataWriter writer) {
-		writer.Put(NetworkId.InstanceId);
-		writer.Put(NetworkId.OwnerId);
-		writer.Put(prefabKey);
-		writer.Put(position);
-		writer.Put(rotation);
-		writer.Put(secureAmount);
-		writer.Put(secure);
+	internal static void Serialize(DataWriter writer, ClimbableData data) {
+		writer.Put(data.NetworkId);
+		writer.Put(data.prefabKey);
+		writer.Put(data.position);
+		writer.Put(data.rotation);
+		writer.Put(data.secureAmount);
+		writer.Put(data.secure);
 	}
 
-	public ClimbableData Deserialize(DataReader reader) {
-		var networkId = reader.GetInt();
-		var ownerId = reader.GetULong();
-		this.NetworkId = new NetworkObjectId(ownerId, networkId);
-		this.prefabKey = reader.GetString();
-		this.position = reader.GetVector3();
-		this.rotation = reader.GetQuaternion();
-		this.secureAmount = reader.GetFloat();
-		this.secure = reader.GetBool();
-		return this;
+	internal static ClimbableData Deserialize(DataReader reader) {
+		var data = new ClimbableData {
+			NetworkId = reader.Get<NetworkObjectId>(),
+			prefabKey = reader.GetString()??"",
+			position = reader.Get<Vector3>(),
+			rotation = reader.Get<Quaternion>(),
+			secureAmount = reader.Get<float>(),
+			secure = reader.GetBool()
+		};
+		return data;
 	}
 }
 
-public class NetworkedClimable : MonoBehaviour {
+public class NetworkedClimable : MonoBehaviour, INetworkedObject {
 
 	#region[网络状态属性]
 

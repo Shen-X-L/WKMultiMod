@@ -329,9 +329,9 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 	#region[ICustomSyncFeature 收包]
 
 	public void HandleCustomMessage(IDType senderId, DataReader reader, bool needReply) {
-		var message = (Message)reader.GetByte();
-		byte index = reader.GetByte();
-		IDType origin = reader.GetULong();
+		var message = (Message)reader.Get<byte>();
+		byte index = reader.Get<byte>();
+		IDType origin = reader.Get<ulong>();
 		if (origin == MPSteamworks.UserSteamId) return; // 所有者转发回来的自己的消息
 
 		Vector3 local = default;
@@ -339,8 +339,8 @@ public class BarnacleTongueSyncFeature : ICustomSyncFeature, IFrameUpdateFeature
 		bool wander = false, releaseAll = false;
 		switch (message) {
 			case Message.Extend:
-				local = reader.GetVector3();
-				reachTime = reader.GetFloat();
+				local = reader.Get<Vector3>();
+				reachTime = reader.Get<float>();
 				wander = reader.GetBool();
 				break;
 			case Message.Retract:

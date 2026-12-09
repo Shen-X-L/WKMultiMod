@@ -1,55 +1,103 @@
-﻿using System.Buffers.Binary;
+﻿using System.Runtime.CompilerServices;
 using System.Text;
 using UnityEngine;
+using static WKMPMod.Data.DataWriter;
 
 namespace WKMPMod.Data;
 
-// TODO: 使用unsafe原始指针进行读取
 public class DataReader {
-	private ReadOnlyMemory<byte> _data;	// 原始数据包
-	private int _position;	// 游标
-	public int AvailableBytes => _data.Length - _position;	// 剩余长度
-	public int Length => _data.Length;	// 数据包总字节长度
-	// 当前读取游标位置
+	#region [原始 byte 包]
+
+	private ReadOnlyMemory<byte> _data; // 原始数据包
+	private int _position;              // 游标
+
+	public int AvailableBytes => _data.Length - _position;  // 剩余长度
+	public int Length => _data.Length;  // 数据包总字节长度
+
+	#endregion
+
+	#region [游标属性]
+
 	public int Position {
 		get => _position;
 		set {
 			if (value < 0 || value > _data.Length)
-				throw new ArgumentOutOfRangeException(nameof(value), "Position set out of bounds.");
+				throw new ArgumentOutOfRangeException(nameof(value));
 			_position = value;
 		}
 	}
 
-	// 支持视图 (ArraySegment)
+	#endregion
+
+	#region [数据源]
+
+	// 视图
 	public void SetSource(ArraySegment<byte> source) {
-		_data = source;
+		if (source.Array == null)
+			throw new ArgumentException("Source array is null.", nameof(source));
+
+		_data = new ReadOnlyMemory<byte>(
+			source.Array,
+			source.Offset,
+			source.Count
+		);
 		_position = 0;
 	}
 
-	// 支持原始数组 (byte[]) - 内部会自动转为 Memory
+	// 原始数组
 	public void SetSource(byte[] source) {
+		if (source == null)
+			throw new ArgumentNullException(nameof(source));
+
 		_data = source;
 		_position = 0;
 	}
 
-	// 支持部分数组
+	// 部分数组
 	public void SetSource(byte[] source, int offset, int length) {
+		if (source == null)
+			throw new ArgumentNullException(nameof(source));
+
+		if (offset < 0 || length < 0 || offset > source.Length - length)
+			throw new ArgumentOutOfRangeException();
+
 		_data = new ReadOnlyMemory<byte>(source, offset, length);
 		_position = 0;
 	}
 
-	// 跳过指定字节数量
-	public void Skip(int byteCount) {
-		if (byteCount <= 0) return;
-		_position = Math.Min(_position + byteCount, _data.Length);
+	public void Reset() {
+		_position = 0;
 	}
 
-	#region[指针直读]
+	#endregion
+
+	#region [边界检查]
+
+	// 边界检查
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	private void EnsureAvailable(int requiredBytes) {
+		if (requiredBytes < 0 || requiredBytes > AvailableBytes)
+			throw new EndOfStreamException(
+				$"Not enough data. Required: {requiredBytes}, Available: {AvailableBytes}"
+			);
+	}
+
+	// 跳过指定字节数量
+	public void Skip(int byteCount) {
+		if (byteCount < 0)
+			throw new ArgumentOutOfRangeException(nameof(byteCount));
+
+		EnsureAvailable(byteCount);
+		_position += byteCount;
+	}
+
+	#endregion
+
+	#region [指针直读]
 
 	public unsafe T ReadUnmanaged<T>() where T : unmanaged {
 		int size = sizeof(T);
-
-		if (_position > _data.Length - size) throw new EndOfStreamException();
+		EnsureAvailable(size);
 
 		T value;
 
@@ -61,275 +109,144 @@ public class DataReader {
 		return value;
 	}
 
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	public T? ReadUnmanagedNullable<T>() where T : unmanaged {
+		if (!GetBool()) return null;
+		return ReadUnmanaged<T>();
+	}
+
 	#endregion
 
-	#region[读取基本类型]
+	#region [读取非托管类型]
 
-	// 读取 bool (1 字节)
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public bool GetBool() {
-		bool val = _data.Span[_position] != 0;
-		_position += 1;
-		return val;
+		return ReadUnmanaged<byte>() != 0;
 	}
 
-	// 读取 byte (8 位无符号整数)
-	public byte GetByte() {
-		byte val = _data.Span[_position];
-		_position += 1;
-		return val;
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	public T Get<T>() where T : unmanaged {
+		return ReadUnmanaged<T>();
 	}
 
-	// 读取 short (16 位有符号整数)
-	public short GetShort() {
-		short val = BinaryPrimitives.ReadInt16LittleEndian(_data.Span.Slice(_position));
-		_position += 2;
-		return val;
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	public T? GetNullable<T>() where T : unmanaged {
+		if (!GetBool()) return null;
+		return ReadUnmanaged<T>();
 	}
 
-	// 读取 ushort (16 位无符号整数)
-	public ushort GetUShort() {
-		ushort val = BinaryPrimitives.ReadUInt16LittleEndian(_data.Span.Slice(_position));
-		_position += 2;
-		return val;
-	}
-
-	// 读取 int (32 位有符号整数)
-	public int GetInt() {
-		int val = BinaryPrimitives.ReadInt32LittleEndian(_data.Span.Slice(_position));
-		_position += 4;
-		return val;
-	}
-
-	// 读取 uint (32 位无符号整数)
-	public uint GetUInt() {
-		uint val = BinaryPrimitives.ReadUInt32LittleEndian(_data.Span.Slice(_position));
-		_position += 4;
-		return val;
-	}
-
-	// 读取 long (64 位有符号整数)
-	public long GetLong() {
-		long val = BinaryPrimitives.ReadInt64LittleEndian(_data.Span.Slice(_position));
-		_position += 8;
-		return val;
-	}
-
-	// 读取 ulong (64 位无符号整数)
-	public ulong GetULong() {
-		ulong val = BinaryPrimitives.ReadUInt64LittleEndian(_data.Span.Slice(_position));
-		_position += 8;
-		return val;
-	}
-
-	// 读取 float (32 位单精度浮点数)
-	public float GetFloat() {
-		int intVal = BinaryPrimitives.ReadInt32LittleEndian(_data.Span.Slice(_position));
-		_position += 4;
-		// 将 int 的位还原为 float
-		return BitConverter.Int32BitsToSingle(intVal);
-	}
-
-	// 读取 double (64 位双精度浮点数)
-	public double GetDouble() {
-		long longVal = BinaryPrimitives.ReadInt64LittleEndian(_data.Span.Slice(_position));
-		_position += 8;
-		return BitConverter.Int64BitsToDouble(longVal);
-	}
 
 	#endregion
 
-	#region[读取可空值类型]
+	#region [读取托管类型]
 
-	public byte? GetNullableByte() {
-		bool hasValue = GetBool();  // 读取是否有值
-		if (!hasValue)
-			return null;
-		return GetByte();            // 读取实际值
-	}
+	// 读取 byte[]，长度前缀为 int32
+	// -1 = null，0 = 空数组
+	public byte[]? GetByteArray() {
+		int length = Get<int>();
+		if (length == -1) return null;
+		if (length < 0) throw new InvalidDataException("Invalid byte array length.");
 
-	public int? GetNullableInt() {
-		bool hasValue = GetBool();  // 读取是否有值
-		if (!hasValue)
-			return null;
-		return GetInt();            // 读取实际值
-	}
+		EnsureAvailable(length);
 
-	public float? GetNullableFloat() {
-		bool hasValue = GetBool();  // 读取是否有值
-		if (!hasValue)
-			return null;
-		return GetFloat();            // 读取实际值
-	}
+		if (length == 0) return Array.Empty<byte>();
 
-	#endregion
-
-	#region[读取Unity类型]
-
-	/// <summary>
-	/// 读取 Vector3
-	/// </summary>
-	public Vector3 GetVector3() {
-		// 获取当前位置的 Span 视图
-		var span = _data.Span.Slice(_position);
-
-		float x = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span));
-		float y = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span.Slice(4)));
-		float z = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span.Slice(8)));
-
-		_position += 12;
-		return new Vector3(x, y, z);
-	}
-
-	/// <summary>
-	/// 读取 Quaternion
-	/// </summary>
-	public Quaternion GetQuaternion() {
-		var span = _data.Span.Slice(_position);
-
-		float x = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span));
-		float y = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span.Slice(4)));
-		float z = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span.Slice(8)));
-		float w = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(span.Slice(12)));
-
-		_position += 16;
-		return new Quaternion(x, y, z, w);
-	}
-
-	#endregion
-
-	#region[读取复合类型]
-
-	// 获取字符串 (先读取长度 再读取内容)
-	public string GetString() {
-		int length = GetInt();
-		if (length <= 0) return string.Empty;
-		if (length > AvailableBytes) throw new Exception("String length out of range");
-		string val = Encoding.UTF8.GetString(_data.Span.Slice(_position, length));
+		byte[] result = new byte[length];
+		_data.Span.Slice(_position, length).CopyTo(result);
 		_position += length;
-		return val;
+
+		return result;
 	}
 
-	// 获取 Span<byte> 在栈上的切片 无法保留
-	public ReadOnlySpan<byte> GetBytes() {
-		int length = GetInt(); // 获取之前存入的长度
+	// 读取指定长度的原始字节
+	// 不包含长度前缀
+	public ReadOnlySpan<byte> GetRaw(int length) {
+		EnsureAvailable(length);
+
 		var result = _data.Span.Slice(_position, length);
 		_position += length;
+
 		return result;
 	}
 
-	// 获取 Memory<byte> 在堆上的切片 可保留
+	// 读取带长度前缀的 Span
+	// null 和空数据均返回空 Span
+	public ReadOnlySpan<byte> GetBytes() {
+		int length = Get<int>();
+		if (length == -1) return ReadOnlySpan<byte>.Empty;
+
+		return GetRaw(length);
+	}
+
+	// 读取带长度前缀的 Memory
+	// null 和空数据均返回空 Memory
 	public ReadOnlyMemory<byte> GetMemory() {
-		int length = GetInt();
-		var result = _data.Slice(_position, length); // Memory 的 Slice 返回的还是 Memory
+		int length = Get<int>();
+		if (length == -1) return ReadOnlyMemory<byte>.Empty;
+
+		EnsureAvailable(length);
+
+		var result = _data.Slice(_position, length);
+		_position += length;
+
+		return result;
+	}
+	
+	// 读取 UTF-8 字符串
+	// -1 = null，0 = 空字符串
+	public string? GetString() {
+		int length = Get<int>();
+		if (length == -1) return null;
+		if (length < 0) throw new InvalidDataException("Invalid string length.");
+
+		EnsureAvailable(length);
+
+		if (length == 0) return string.Empty;
+
+		string result = Encoding.UTF8.GetString(
+			_data.Span.Slice(_position, length)
+		);
+
 		_position += length;
 		return result;
 	}
 
 	#endregion
 
-	#region[读取自定义类型]
+	#region[读取自定义类型接口]
 
-	/// <summary>
-	/// 获取 Dictionary&lt;string, byte&gt; 用于(物品名称,数量)
-	/// </summary>
-	public Dictionary<string, byte> GetStringByteDict() { 
-		int length = GetInt();
-		var val = new Dictionary<string, byte>();
-		for (int i = 0; i < length; i++) {
-			var stringKey = GetString();
-			var ushortValue = GetByte();
-			val[stringKey] = ushortValue;
-		}
-		return val;
+	public static class Reader<T> {
+		public static Func<DataReader, T> read;
 	}
 
-	/// <summary>
-	/// 获取 List&lt;string&gt; 用于tags等List<string>
-	/// </summary>
-	public List<string> GetStringList() { 
-		var data = new List<string>();
-		var i = GetInt();
-		for (int j = 0; j < i; j++) {
-			data.Add(GetString());
-		}
-		return data;
+	public static void Register<T>(Func<DataReader, T> reader) {
+		Debug.LogWarning($"注册: {typeof(T).FullName}");
+		if (reader == null) throw new ArgumentNullException(nameof(reader));
+		Reader<T>.read = reader;
 	}
 
-	/// <summary>
-	/// 获取 Dictionary&lt;string, string&gt; 用于(字典)
-	/// </summary>
-	public Dictionary<string, string> GetStringStringDict() {
-		int length = GetInt();
-		var val = new Dictionary<string, string>();
-		for (int i = 0; i < length; i++) {
-			var key = GetString();
-			var value = GetString();
-			val[key] = value;
-		}
-		return val;
-	}
-	#endregion
-
-	#region[读取泛型类型]
-
-	/// <summary>
-	/// 读取单个实现了接口的对象
-	/// </summary>
-	public T Get<T>() where T : INetworkSerializable<T>, new() {
-		T obj = new T();
-		return obj.Deserialize(this);
-	}
-
-	/// <summary>
-	/// out 版本: 适合临时读取, 避免克隆对象
-	/// </summary>
-	public void GetOut<T>(out T value) where T : struct, INetworkSerializable<T> {
-		value = default;
-		value.Deserialize(this);
-	}
-
-	/// <summary>
-	/// ref 版本: 重复利用外部变量内存, 避免克隆对象
-	/// </summary>
-	public void GetRef<T>(ref T value) where T : struct, INetworkSerializable<T> {
-		value.Deserialize(this);
-	}
-
-	/// <summary>
-	/// 读取实现了接口的对象列表
-	/// </summary>
-	public List<T> GetList<T>() where T : INetworkSerializable<T>, new() {
-		int count = GetInt();
-		if (count <= 0) return new List<T>(0);
-
-		List<T> list = new List<T>(count);
-		for (int i = 0; i < count; i++) {
-			T item = new T();
-			item.Deserialize(this);
-			list.Add(item);
-		}
-		return list;
-	}
-
-	/// <summary>
-	/// 填充现有列表, 避免重新分配 List 内存
-	/// </summary>
-	public void GetList<T>(List<T> existingList) where T : INetworkSerializable<T>, new() {
-		int count = GetInt();
-		existingList.Clear();
-		for (int i = 0; i < count; i++) {
-			T item = new T();
-			item.Deserialize(this);
-			existingList.Add(item);
-		}
+	public static bool IsReaderRegistered<T>() => Reader<T>.read != null;
+	
+	public T Read<T>() {
+		Func<DataReader, T> readerDelegate = Reader<T>.read;
+		if (readerDelegate == null) throw new InvalidOperationException($"No reader registered for type {typeof(T).FullName}.");
+		return readerDelegate(this);
 	}
 
 	#endregion
 
-	// 读取 ulong (64 位无符号整数)
-	public ulong GetIDType() {
-		ulong val = BinaryPrimitives.ReadUInt64LittleEndian(_data.Span.Slice(_position));
-		_position += 8;
-		return val;
+	public override string ToString() => $"[{Position}/{AvailableBytes}/{Length}] {ToHexString(_data.Span)}";
+
+	public static string ToHexString(ReadOnlySpan<byte> data, bool useDash = true) {
+		if (data.IsEmpty) return string.Empty;
+
+		int len = useDash ? data.Length * 3 - 1 : data.Length * 2;
+		var sb = new StringBuilder(len);
+
+		for (int i = 0; i < data.Length; i++) {
+			if (useDash && i > 0) sb.Append('-');
+			sb.Append(data[i].ToString("X2"));
+		}
+		return sb.ToString();
 	}
 }

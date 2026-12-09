@@ -2,8 +2,8 @@
 using Steamworks.Data;
 using System;
 using System.Collections.Generic;
+using Unity.VisualScripting;
 using UnityEngine;
-using UnityEngine.UIElements;
 using WKMPMod.Core;
 using WKMPMod.Data;
 using WKMPMod.NetWork;
@@ -80,6 +80,8 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 	#region[Unity生命周期函数]
 
 	public void Start() {
+		DataReader.Register<PlayerData>(PlayerData.Deserialize);
+		DataWriter.Register<PlayerData>(PlayerData.Serialize);
 		InitializeTimers();
 		CachePlayerReferences();
 		EventBusGame.OnRemoteHangStateChanged += HandleRemoteHangChanged;
@@ -161,54 +163,41 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 		// 发送给近距离玩家 常规频率定时器 && 位置发生了变化
 		bool tickNormal = _sendDataTimer.TryTick();
 		bool tickMinFreq = _minUpdateFrequencyTimer.TryTick();
-
 		// 如果没有任何定时器触发, 返回
-		if (!tickNormal && !tickMinFreq) return;
-
-		if (!ValidatePlayerReferences()) return;
-
-		if (_cachedPlayer.IsDead()) return;
-
-		// 瞬移补偿判定
-		float dx = _cachedPlayer.transform.position.x - _lastPlayerData.PosX;
-		float dy = _cachedPlayer.transform.position.y - _lastPlayerData.PosY;
-		float dz = _cachedPlayer.transform.position.z - _lastPlayerData.PosZ;
-
+		if ((!tickNormal && !tickMinFreq) || !ValidatePlayerReferences() || _cachedPlayer.IsDead()) return;
 		// 检查是否发生大于50米的位移 (50 * 50 = 2500)
-		if (_lastPlayerData.TimestampTicks != 0 && (dx * dx + dy * dy + dz * dz) >= 2500.0f) {
+		if (_lastPlayerData.unmanagedData.TimestampTicks != 0
+			&& (_cachedPlayer.transform.position - _lastPlayerData.unmanagedData.position).sqrMagnitude >= 2500.0f) {
 			// 强制本帧作为保底帧发送, 确保原本在近处(现在变成远处)的玩家A能收到这个离去包
 			tickMinFreq = true;
 			_minUpdateFrequencyTimer.Reset(); // 重新开始计算10秒
 		}
-
 		// 如果没有显著变换 && 不强制发送, 返回
 		if (!CheckLocalPlayerUpdates(tickMinFreq)) return;
-
 		// 获取距离分层列表 (将本地玩家当前位置作为中心点)
 		// 2400m/玩家数量, 最小100m, 远距离玩家仅保证最小频率发送数据
 		RPManager.Instance.GetPlayersByDistance(
-			_lastPlayerData.Position,
-			Math.Max(LIMIT_SENDING_DISTANCE/RPManager.Instance.Players.Count,100.0f),
+			_cachedPlayer.transform.position,
+			Math.Max(LIMIT_SENDING_DISTANCE / RPManager.Instance.Players.Count, 100.0f),
 			_farPlayersBuffer,
 			_nearPlayersBuffer
 		);
-
 		// 发送近距离玩家位置数据
 		if (tickNormal && !tickMinFreq) {
 			var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.PlayerDataUpdate);
-			writer.Put(_lastPlayerData);
+			writer.Write<PlayerData>(_lastPlayerData);
 			writer.Put(false);
 
-			foreach (ulong targetId in _nearPlayersBuffer) 
+			foreach (ulong targetId in _nearPlayersBuffer)
 				MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Unreliable | SendType.NoNagle);
 			return;
 		}
 		// 发送全玩家位置数据+玩家数据
 		if (tickMinFreq) {
 			var writerFreq = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.PlayerDataUpdate);
-			writerFreq.Put(_lastPlayerData);
+			writerFreq.Write<PlayerData>(_lastPlayerData);
 			writerFreq.Put(true);
-			writerFreq.Put(BuildExtraPlayerData());
+			writerFreq.Write<Dictionary<string,string>>(BuildExtraPlayerData());
 
 			foreach (ulong targetId in _nearPlayersBuffer)
 				MPSteamworks.Instance.SendToPeer(targetId, writerFreq, SendType.Unreliable | SendType.NoNagle);
@@ -223,21 +212,39 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 	/// <param name="forceUpdate">是否是强制更新</param>
 	/// <returns>是否有显著变化</returns>
 	public bool CheckLocalPlayerUpdates(bool forceUpdate) {
-		GetHandData(0, forceUpdate, out var currentLHand);
-		GetHandData(1, forceUpdate,out var currentRHand);
+		GetHandData(0, forceUpdate, out var currentLHand, out bool leftItemChanged, out string leftItemPrefabName);
+		GetHandData(1, forceUpdate, out var currentRHand, out bool rightItemChanged, out string rightItemPrefabName);
 
-		var data = new PlayerData {
+		var newState = new PlayerUnmanagedData {
 			playId = UserId,
 			TimestampTicks = DateTime.UtcNow.Ticks,
-			Position = _cachedPlayer.transform.position,
-			Rotation = _cachedPlayer.transform.rotation,
+			position = _cachedPlayer.transform.position,
+			rotation = _cachedPlayer.transform.rotation,
 			LeftHand = currentLHand,
 			RightHand = currentRHand,
-			IsTeleport = !_teleportCooldownTimer.IsTickReached
 		};
+		// 更新纯值类型玩家状态 此方法只在显著变化或强制更新时替换缓存 
+		bool stateChanged = _lastPlayerData.unmanagedData.UpdateIfChanged(newState, forceUpdate);
+		// handItemUpdate 使用两个 bit 分别表示左手和右手物品是否更新 
+		// itemPrefabName 只存储发生变化的物品名称, 顺序固定为左手 右手 
+		byte itemUpdateMask = 0;
+		if (leftItemChanged) itemUpdateMask |= 0b01;
+		if (rightItemChanged) itemUpdateMask |= 0b10;
 
-		// 获取是否改变, 如果改变, 更新旧坐标
-		if (_lastPlayerData.UpdateIfChanged(data, forceUpdate)) return true;
+		if (itemUpdateMask != 0) {
+			// 固定双槽位: [0] = 左手, [1] = 右手
+			string[] slotNames = _lastPlayerData.itemPrefabNames ?? new string[2];
+			if (slotNames.Length < 2) Array.Resize(ref slotNames, 2);
+			if (leftItemChanged) slotNames[0] = leftItemPrefabName ?? string.Empty;
+			if (rightItemChanged) slotNames[1] = rightItemPrefabName ?? string.Empty;
+			_lastPlayerData.itemPrefabNames = slotNames;
+		}
+
+		_lastPlayerData.handItemUpdate = itemUpdateMask;
+		if (stateChanged || itemUpdateMask != 0) {
+			_lastPlayerData.unmanagedData.TimestampTicks = newState.TimestampTicks;
+			return true;
+		}
 		return false;
 	}
 
@@ -246,33 +253,33 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 	/// </summary>
 	/// <param name="handIndex">手部索引</param>
 	/// <param name="forceUpdate">是否强制更新</param>
-	/// <param name="data">返回数据</param>
-	public void GetHandData(int handIndex, bool forceUpdate, out PlayerData.HandData data) {
-		ENT_Player.Hand hand = handIndex == 0 ? _cachedHands[0] : _cachedHands[1];
+	private bool UpdateHandItemPrefab(int handIndex,bool forceUpdate,
+		string prefabName, out string changedPrefabName
+	) {
+		changedPrefabName = prefabName;
+		bool changed = forceUpdate || !string.Equals(_handItemPrefabNames[handIndex], prefabName, StringComparison.Ordinal);
+		if (changed) _handItemPrefabNames[handIndex] = prefabName;
+		return changed;
+	}
 
-		// 获取坐标
+	private void GetHandData(int handIndex, bool forceUpdate,
+		out PlayerUnmanagedData.HandData data, out bool itemChanged, out string itemPrefabName
+	) {
+		ENT_Player.Hand hand = handIndex == 0 ? _cachedHands[0] : _cachedHands[1];
+		// 获取手部位置
 		var currentItem = hand.inventoryHand.currentItem;
 		Transform itemTransform = currentItem != null ? _handItemField(currentItem)?.transform : null;
 		Vector3 position = itemTransform?.position ?? hand.GetHoldWorldPosition();
-
-		data = new PlayerData.HandData {
-			Position = position,
+		data = new PlayerUnmanagedData.HandData {
+			position = position,
 		};
-
+		itemChanged = false;
+		itemPrefabName = null;
 		IDType targetRemoteId = 0;
-
 		switch (hand.interactState) {
-			// 无抓取时, 带有持有物预制体ID
+			// 无交互时同步当前手持物品
 			case InteractType.none: {
-				var itemPrefabName = hand.inventoryHand.currentItem?.prefabName ?? RemoteHand.NONE_ITEM_NAME;
-
-				if (_handItemPrefabNames[handIndex] != itemPrefabName || forceUpdate) {
-					data.handItemUpdate = true;
-					data.itemPrefabName = itemPrefabName;
-				} else {
-					data.handItemUpdate = false;
-				}
-
+				itemChanged = UpdateHandItemPrefab(handIndex, forceUpdate, currentItem?.prefabName ?? RemoteHand.NONE_ITEM_NAME, out itemPrefabName);
 				data.interactState = (byte)InteractType.none;
 				break;
 			}
@@ -282,12 +289,12 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 					targetRemoteId = parent.container.PlayerId;
 					if (targetRemoteId != 0 && _playersGrabbingMe.Contains(targetRemoteId)) {
 						data.interactState = (byte)InteractType.none;
-						data.itemPrefabName = RemoteHand.NONE_ITEM_NAME;
+						itemChanged = UpdateHandItemPrefab(handIndex, forceUpdate, RemoteHand.NONE_ITEM_NAME, out itemPrefabName);
 						ReleaseAndRepelLocalHand(handIndex, targetRemoteId);
 					} else {
 						data.interactState = (byte)InteractType.grab;
 						data.targetId = targetRemoteId;
-						data.DesiredPosition = _cachedPlayer.camTransform.position + _cachedPlayer.camTransform.forward * 1.8f;
+						data.desiredPos = _cachedPlayer.camTransform.position + _cachedPlayer.camTransform.forward * 1.8f;
 					}
 				} else {
 					data.interactState = (byte)InteractType.grab;
@@ -300,7 +307,7 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 					targetRemoteId = parent.container.PlayerId;
 					if (targetRemoteId != 0 && _playersHangingMe.Contains(targetRemoteId)) {
 						data.interactState = (byte)InteractType.none;
-						data.itemPrefabName = RemoteHand.NONE_ITEM_NAME;
+						itemChanged = UpdateHandItemPrefab(handIndex, forceUpdate, RemoteHand.NONE_ITEM_NAME, out itemPrefabName);
 						ReleaseAndRepelLocalHand(handIndex, targetRemoteId);
 					} else {
 						data.interactState = (byte)InteractType.hanging;
@@ -322,7 +329,7 @@ public class LocalPlayer : MonoSingleton<LocalPlayer> {
 	public Dictionary<string, string> BuildExtraPlayerData() {
 		extraPlayerData.Clear();
 		// 背包物品
-		foreach (var (item, count) in InventoryManager.GetInventoryItems(checkBag:true, checkHands: false, checkPouches: true)) {
+		foreach (var (item, count) in InventoryManager.GetInventoryItems(checkBag: true, checkHands: false, checkPouches: true)) {
 			extraPlayerData[item] = count.ToString();
 		}
 		// 胶囊判定大型

@@ -393,7 +393,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		var module = Instance;
 		if (module == null || !module.IsEnabled) return;
 
-		var action = (EnemySyncAction)reader.GetByte();
+		var action = (EnemySyncAction)reader.Get<byte>();
 		if (action != EnemySyncAction.StateBatch) MPMain.LogDebug(action.ToString());
 		try {
 			switch (action) {
@@ -1026,7 +1026,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		writer.Put(identity.NetworkId.InstanceId);
 		writer.Put(info.amount);
 		writer.Put(info.type);
-		writer.Put(info.tags);
+		writer.Write<List<string>>(info.tags);
 		writer.Put(info.position);
 		writer.Put(info.force);
 		writer.Put(isSourcePlayer);
@@ -1059,7 +1059,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 				MPMain.LogError($"InitialState payload too large: {identity}, {payloadSize}");
 				return;
 			}
-			writer.PutUShortAt(lengthOffset, payloadSize);
+			writer.PutAt(lengthOffset, payloadSize);
 		}
 
 		ReadOnlySpan<IDType> span = subGroup.Span;
@@ -1254,7 +1254,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 				return;
 			}
 			// 计算实际 Payload 长度并原地回填到 lengthOffset
-			writer.PutUShortAt(lengthOffset, (ushort)payloadSize);
+			writer.PutAt(lengthOffset, (ushort)payloadSize);
 		}
 
 		foreach (var subscriberId in subGroup)
@@ -1270,12 +1270,12 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendEnemyDamage"/>
 	/// </summary>
 	private void HandleDamage(IDType senderId, DataReader reader) {
-		int instanceId = reader.GetInt();
-		float amount = reader.GetFloat();
+		int instanceId = reader.Get<int>();
+		float amount = reader.Get<float>();
 		string type = reader.GetString();
-		List<string> tags = reader.GetStringList();
-		Vector3 position = reader.GetVector3();
-		Vector3 force = reader.GetVector3();
+		List<string> tags = reader.Read<List<string>>();
+		Vector3 position = reader.Get<Vector3>();
+		Vector3 force = reader.Get<Vector3>();
 		bool isSourcePlayer = reader.GetBool();
 
 		if (!enemies.TryGetValue(instanceId, out var identity) || identity == null) return;
@@ -1304,13 +1304,13 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastStateBatch"/>
 	/// </summary>
 	private void HandleState(IDType senderId, DataReader reader) {
-		byte count = reader.GetByte();
+		byte count = reader.Get<byte>();
 		var unsubList = RentList<int>();
 		ApplyingRemoteState = true;
 		try {
 			for (int i = 0; i < count; i++) {
-				int sceneId = reader.GetInt();
-				ushort payloadSize = reader.GetUShort();
+				int sceneId = reader.Get<int>();
+				ushort payloadSize = reader.Get<ushort>();
 				if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
 					int startPos = reader.Position;
 					identity.ReadSyncState(reader);
@@ -1337,7 +1337,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleKill(DataReader reader) {
 		if (MPSteamworks.IsHost) return;
-		int sceneId = reader.GetInt();
+		int sceneId = reader.Get<int>();
 		string killType = reader.GetString();
 		if (string.IsNullOrEmpty(killType)) killType = "diedSync";
 
@@ -1365,13 +1365,13 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	private void HandleSnapshotChunk(DataReader reader) {
 		if (MPSteamworks.IsHost) return;
 
-		byte snapshotType = reader.GetByte();
-		int count = reader.GetInt();
+		byte snapshotType = reader.Get<byte>();
+		int count = reader.Get<int>();
 
 		if (snapshotType == 0) {
 			for (int i = 0; i < count; i++) {
-				int sceneId = reader.GetInt();
-				IDType ownerId = reader.GetULong();
+				int sceneId = reader.Get<int>();
+				IDType ownerId = reader.Get<ulong>();
 				if (sceneId == 0) continue;
 
 				if (ownerId != 0) _entityOwners[sceneId] = ownerId;
@@ -1384,7 +1384,7 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			}
 		} else if (snapshotType == 1) {
 			for (int i = 0; i < count; i++) {
-				int sceneId = reader.GetInt();
+				int sceneId = reader.Get<int>();
 				string diedType = reader.GetString();
 				_diedEntities[sceneId] = diedType;
 
@@ -1401,14 +1401,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleOwnerRequest(IDType senderId, DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled || !MPSteamworks.IsHost) return;
-		int count = reader.GetInt();
+		int count = reader.Get<int>();
 		if (count <= 0 || count > 4096) return;
 
 		var claimedIds = RentList<int>();       // 确定归该玩家所有 需要广播的队列
 		var responses = RentDictionary<IDType, List<int>>();        // 不归该玩家所有 需要回信矫正的字典
 
 		for (int i = 0; i < count; i++) {
-			int sceneId = reader.GetInt();
+			int sceneId = reader.Get<int>();
 			if (sceneId == 0) continue;
 
 			if (!_entityOwners.TryGetValue(sceneId, out var currentOwnerId)
@@ -1446,15 +1446,15 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleOwnerResponse(DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled) return;
-		int count = reader.GetInt();
+		int count = reader.Get<int>();
 		if (count <= 0 || count > 4096) return;
 
 		var abandonGroups = RentList<int>();// 成为所有者失败列表
 		var subscriptionGroups = RentDictionary<IDType, List<int>>();       // 订阅队列
 
 		for (int i = 0; i < count; i++) {
-			int sceneId = reader.GetInt();
-			IDType ownerId = reader.GetULong();
+			int sceneId = reader.Get<int>();
+			IDType ownerId = reader.Get<ulong>();
 			if (sceneId == 0 || ownerId == 0) continue;
 			if (!SetEntityOwner(sceneId, ownerId)) {
 				// 成为所有者失败 进行放弃记录
@@ -1486,11 +1486,11 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	private void HandleOwnerAbandon(IDType senderId, DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled) return;
 		bool abandonAll = reader.GetBool();
-		int count = reader.GetInt();
+		int count = reader.Get<int>();
 		if (count < 0 || count > 4096) return;
 		var abandonedIds = RentList<int>();// 放弃所有权的对象列表
 		for (int i = 0; i < count; i++) {
-			int id = reader.GetInt();
+			int id = reader.Get<int>();
 			if (id != 0) abandonedIds.Add(id);
 		}
 		if (abandonAll) {
@@ -1515,12 +1515,12 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleSubscriptionRequest(IDType senderId, DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled || senderId == 0) return;
-		int count = reader.GetInt();
+		int count = reader.Get<int>();
 		if (count <= 0 || count > 4096) return;
 
 		var subscriberList = RentList<int>();// 订阅处理收集列表
 		for (int i = 0; i < count; i++) {
-			int sceneId = reader.GetInt();
+			int sceneId = reader.Get<int>();
 			if (sceneId == 0) continue;
 			if (_entityOwners.TryGetValue(sceneId, out var ownerId)) {
 				// 确认是所有者, 直接处理订阅
@@ -1547,11 +1547,11 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// </summary>
 	private void HandleUnsubscriptionRequest(IDType senderId, DataReader reader) {
 		if (!MPCore.CanSync || !IsEnabled || senderId == 0) return;
-		int count = reader.GetInt();
+		int count = reader.Get<int>();
 		if (count <= 0 || count > 4096) return;
 
 		for (int i = 0; i < count; i++) {
-			int sceneId = reader.GetInt();
+			int sceneId = reader.Get<int>();
 			if (_entitySubscribers.TryGetValue(sceneId, out var subscribers))
 				subscribers.Remove(senderId);
 			if (_pendingSubscriptions.TryGetValue(sceneId, out var pending)) {
@@ -1567,8 +1567,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastCustomFeature"/>
 	/// </summary>
 	private void HandleCustomFeature(IDType senderId, DataReader reader) {
-		int sceneId = reader.GetInt();
-		byte customIndex = reader.GetByte();
+		int sceneId = reader.Get<int>();
+		byte customIndex = reader.Get<byte>();
 		bool needReply = reader.GetBool();
 		// 对象不存在 || 组件不存在 || 模块不存在
 		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null
@@ -1591,8 +1591,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="SendCustomFeatureReply"/>
 	/// </summary>
 	private void HandleCustomFeatureReply(IDType senderId, DataReader reader) {
-		int sceneId = reader.GetInt();
-		byte customIndex = reader.GetByte();
+		int sceneId = reader.Get<int>();
+		byte customIndex = reader.Get<byte>();
 
 		if (!enemies.TryGetValue(sceneId, out var identity) || identity == null) return;
 		if (identity.TryGetCustomFeature(customIndex, out var feature))
@@ -1604,13 +1604,13 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	/// 发送函数: <see cref="BroadcastInitialStateBatch"/>
 	/// </summary>
 	private void HandleInitialStateBatch(IDType senderId, DataReader reader) {
-		byte count = reader.GetByte();
+		byte count = reader.Get<byte>();
 		var unsubList = RentList<int>();
 		ApplyingRemoteState = true;
 		try {
 			for (int i = 0; i < count; i++) {
-				int sceneId = reader.GetInt();
-				ushort payloadSize = reader.GetUShort();
+				int sceneId = reader.Get<int>();
+				ushort payloadSize = reader.Get<ushort>();
 				if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
 					int startPos = reader.Position;
 					identity.ReadInitialSync(reader);

@@ -27,15 +27,13 @@ public class MPPacketHandlers {
 	[MPPacketHandler(PacketType.PlayerDataUpdate)]
 	private static void HandlePlayerDataUpdate(IDType senderId, DataReader reader) {
 		// 如果是从转发给自己的,忽略
-		reader.GetOut<PlayerData>(out var playerData);
-		var playerId = playerData.playId;
+		var playerData = reader.Read<PlayerData>();
+		var playerId = playerData.unmanagedData.playId;
 		if (playerId == MPSteamworks.UserSteamId) return;
-
 		RPManager.Instance.ProcessPlayerData(playerId, ref playerData);
-
 		// 获取自定义额外数据
 		if (reader.GetBool()) {
-			var extraPlayerData = reader.GetStringStringDict();
+			var extraPlayerData = reader.Read<Dictionary<string, string>>();
 			RPManager.Instance.ProcessExtraPlayerData(playerId, extraPlayerData);
 		}
 	}
@@ -53,16 +51,16 @@ public class MPPacketHandlers {
 			// 请求包
 			var writer = GetWriter(MPSteamworks.UserSteamId, senderId, PacketType.MemberDataMessage);
 			writer.Put(true);
-			writer.Put(MPSteamworks.Instance.GetAllMemberData());
-			writer.Put(LocalPlayer.Instance.LastPlayerData);
-			writer.Put(LocalPlayer.Instance.extraPlayerData);
+			writer.Write<Dictionary<string, string>>(MPSteamworks.Instance.GetAllMemberData());
+			writer.Write<PlayerData>(LocalPlayer.Instance.LastPlayerData);
+			writer.Write<Dictionary<string, string>>(LocalPlayer.Instance.extraPlayerData);
 			MPSteamworks.Instance.SendToPeer(senderId, writer);
 		} else {
 			// 响应包
-			var memberData = reader.GetStringStringDict();
-			reader.GetOut<PlayerData>(out var playerData);
-			var extraPlayerData = reader.GetStringStringDict();
-			var playerId = playerData.playId;
+			var memberData = reader.Read<Dictionary<string, string>>();
+			var playerData = reader.Read<PlayerData>();
+			var extraPlayerData = reader.Read<Dictionary<string, string>>();
+			var playerId = playerData.unmanagedData.playId;
 
 			RPManager.Instance.ProcessMemberData(senderId, memberData);
 			RPManager.Instance.ProcessPlayerData(playerId, ref playerData);
@@ -78,7 +76,7 @@ public class MPPacketHandlers {
 	[MPPacketHandler(PacketType.BroadcastMessage)]
 	private static void HandleBroadcastMessage(IDType senderId, DataReader reader) {
 		bool tagShow = reader.GetBool();    // 是否显示在Tag中
-		string msg = reader.GetString();    // 读取消息
+		string msg = reader.GetString() ?? "";    // 读取消息
 		CommandConsole.Log(msg);
 		if (tagShow) RPManager.Instance.ProcessPlayerTagMessage(senderId, msg);
 	}
@@ -98,13 +96,13 @@ public class MPPacketHandlers {
 	/// </summary>
 	[MPPacketHandler(PacketType.PlayerDamage)]
 	private static void HandlePlayerDamage(IDType senderId, DataReader reader) {
-		float amount = reader.GetFloat();
-		string type = reader.GetString();
-		List<string> tags = reader.GetStringList();
-		IDType source = reader.GetULong();
+		float amount = reader.Get<float>();
+		string type = reader.GetString() ?? "";
+		List<string> tags = reader.Read<List<string>>();
+		IDType source = reader.Get<ulong>();
 
 		// 玩家造成的伤害 && 存在玩家
-		if (tags.Contains("player") && RPManager.Instance.Players.TryGetValue(source, out var container) 
+		if (tags.Contains("player") && RPManager.Instance.Players.TryGetValue(source, out var container)
 			&& container?.remotePlayer != null && container?.remotePlayer.pvpEnabled == true) {
 			GetPlayer().Damage(Damageable.DamageInfo.CreateDamageInfo(amount, type, tags, container.remotePlayer));
 			// 有远程生物伤害标签 && 有对应ID 
@@ -128,8 +126,8 @@ public class MPPacketHandlers {
 	/// </summary>
 	[MPPacketHandler(PacketType.PlayerAddForce)]
 	private static void HandlePlayerAddForce(IDType senderId, DataReader reader) {
-		Vector3 force = reader.GetVector3();
-		string source = reader.GetString();
+		Vector3 force = reader.Get<Vector3>();
+		string source = reader.GetString() ?? "";
 		// 其他玩家造成的冲击力
 		if (!source.StartsWith("NetEnemyId:", StringComparison.Ordinal)) {
 			GetPlayer().AddForce(force, source);
@@ -152,7 +150,7 @@ public class MPPacketHandlers {
 	[MPPacketHandler(PacketType.PlayerDeath)]
 	private static void HandlePlayerDeath(IDType senderId, DataReader reader) {
 		// 掉落物品
-		Dictionary<string, byte> remoteItems = reader.GetStringByteDict();
+		var remoteItems = reader.Read<Dictionary<string, byte>>();
 		// 处理玩家死亡
 		RPManager.Instance.ProcessPlayerDeath(senderId, remoteItems);
 	}
@@ -163,10 +161,10 @@ public class MPPacketHandlers {
 	/// <param name="senderId">发送方ID</param>
 	[MPPacketHandler(PacketType.GameUIMessage)]
 	private static void HandleSystemUIMessage(IDType senderId, DataReader reader) {
-		var message = reader.GetString();
-		var displayType = reader.GetByte();
-		var duration = reader.GetFloat();
-		var logToConsole = reader.GetBool();
+		string message = reader.GetString() ?? "";
+		byte displayType = reader.Get<byte>();
+		float duration = reader.Get<float>();
+		bool logToConsole = reader.GetBool();
 		if (logToConsole)
 			MPCore.SystemMessage(message, (UIDisplayType)displayType, duration);
 		else
@@ -194,7 +192,7 @@ public class MPPacketHandlers {
 			// 写入位置数据
 			writer.Put(playerPos);
 			// 写入库存物品字典
-			writer.Put(InventoryManager.GetBlacklistInventoryItems(
+			writer.Write<Dictionary<string, byte>>(InventoryManager.GetBlacklistInventoryItems(
 				new string[] { InventoryManager.ARTIFACT, InventoryManager.TRINKET }));
 
 			// 没有 Mess 环境则直接发送位置数据, 有则发送位置数据和 Mess 数据
@@ -212,10 +210,10 @@ public class MPPacketHandlers {
 			MPSteamworks.Instance.SendToPeer(senderId, writer);
 		} else {
 			// 响应包处理
-			var pos = reader.GetVector3();
+			var pos = reader.Get<Vector3>();
 
 			// 对方背包物品补全处理
-			var remoteItems = reader.GetStringByteDict();
+			var remoteItems = reader.Read<Dictionary<string, byte>>();
 			var localItems = InventoryManager.GetInventoryItems();
 			var missingItems = SetDifference(remoteItems, localItems);
 
@@ -240,10 +238,10 @@ public class MPPacketHandlers {
 			// Mess 环境数据解析与传送
 			if (reader.GetBool()) {
 				var deathFloorData = new DEN_DeathFloor.SaveData {
-					relativeHeight = reader.GetFloat(),
+					relativeHeight = reader.Get<float>(),
 					active = reader.GetBool(),
-					speed = reader.GetFloat(),
-					speedMult = reader.GetFloat(),
+					speed = reader.Get<float>(),
+					speedMult = reader.Get<float>(),
 				};
 
 				// 关闭可击杀效果
@@ -296,7 +294,7 @@ public class MPPacketHandlers {
 	/// </summary>
 	[MPPacketHandler(PacketType.RemoteCommand)]
 	private static void HandleRemoteCommand(IDType senderId, DataReader reader) {
-		string command = reader.GetString();
+		string command = reader.GetString() ?? "";
 		CommandConsole.Log(Localization.GetLog("CommandConsole.PlayerIssuedCommand", new Friend(senderId).Name, command));
 		Patch_CommandConsole.ExecuteCommandForcefully(command);
 	}
@@ -308,7 +306,7 @@ public class MPPacketHandlers {
 	/// </summary>
 	[MPPacketHandler(PacketType.PlayerCheckRequest)]
 	private static void HandleCheckRequest(IDType senderId, DataReader reader) {
-		string checkRequest = reader.GetString();
+		string checkRequest = reader.GetString() ?? "";
 		var player = ENT_Player.GetPlayer();
 		string data = checkRequest switch {
 			"inventory" => "item: {" + GetInventoryItems() + "}",

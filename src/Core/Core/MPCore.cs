@@ -146,6 +146,7 @@ public class MPCore : MonoSingleton<MPCore> {
 	#region[Unity生命周期函数]
 	protected override void Awake() {
 		base.Awake();
+
 		MPMain.LogInfo(GetLog("MPCore.Awake"));
 	}
 
@@ -216,32 +217,26 @@ public class MPCore : MonoSingleton<MPCore> {
 	/// </summary>
 	private void InitializeAllManagers() {
 		try {
+			// 添加常用泛型容器类型序列化/反序列化委托
+			DataCollectionExtensions.RegisterAll();
 			// 创建Steamworks组件(无状态)
 			_MPSteamworks = MPSteamworks.InitializeOn(gameObject);
-
 			// 创建远程玩家管理器
 			_RPManager = RPManager.Instance;
 			_RPManager.Initialize(transform);
-
 			// 创建本地信息获取发送管理器
 			_LocalPlayer = LocalPlayer.InitializeOn(gameObject);
 			_LocalPlayer.Initialize(MPSteamworks.UserSteamId, MPConfig.RemotePlayerModel, MPConfig.RemotePlayerColor);
-
 			// 创建UI管理器
 			_UIManager = UI_Manager.InitializeOn(gameObject);
-
 			// 初始化资源管理器
 			_MPAssetManager = MPAssetManager.Instance;
-
 			// 初始化网络数据包路由器
 			MPPacketRouter.Initialize();
-
 			// 初始化世界同步管理器
 			_WorldSyncManager = WorldSyncManager.InitializeOn(gameObject);
-
 			// 订阅网络事件
 			SubscribeToEvents();
-
 			// 初始化大厅共用数据
 			damageRules = MPConfig.DamageRules;
 			IsAllowCheats = MPConfig.AllowCheats;
@@ -437,7 +432,7 @@ public class MPCore : MonoSingleton<MPCore> {
 		var writer = GetWriter(MPSteamworks.UserSteamId, steamId, PacketType.PlayerDamage);
 		writer.Put(info.amount);
 		writer.Put(info.type);
-		writer.Put(info.tags);
+		writer.Write(info.tags);
 		writer.Put((IDType)MPSteamworks.UserSteamId);
 
 		_MPSteamworks.SendToPeer(steamId, writer);
@@ -466,7 +461,7 @@ public class MPCore : MonoSingleton<MPCore> {
 		var writerDeath = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.PlayerDeath);
 		try {
 			// 库存物品字典
-			writerDeath.Put(InventoryManager.GetDeathInventoryItems());
+			writerDeath.Write(InventoryManager.GetDeathInventoryItems());
 		} catch (Exception ex) {
 			MPMain.LogError($"Exception in the MPCore.HandlePlayerDeath build PlayerDeath: {ex}");
 		} finally {

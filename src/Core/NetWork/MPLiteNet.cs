@@ -290,7 +290,7 @@
 //			return;
 //		}
 
-//		int packetType = reader.GetInt();
+//		int packetType = reader.Get<int>();
 
 //		switch (packetType) {
 //			case (int)PacketType.PlayerTransformUpdate:
@@ -354,7 +354,7 @@
 //			return;
 //		}
 
-//		int packetType = reader.GetInt();
+//		int packetType = reader.Get<int>();
 
 //		switch (packetType) {
 //			case (int)PacketType.PlayerTransformUpdate:
@@ -387,16 +387,16 @@
 
 //	// 客户端:处理其他玩家的位置更新
 //	private void HandlePlayerTransformUpdate(NetPacketReader reader) {
-//		int playerId = reader.GetInt();
+//		int playerId = reader.Get<int>();
 //		Vector3 newPosition = new Vector3(
-//			reader.GetFloat(),
-//			reader.GetFloat(),
-//			reader.GetFloat()
+//			reader.Get<float>(),
+//			reader.Get<float>(),
+//			reader.Get<float>()
 //		);
 //		Vector3 newRotation = new Vector3(
-//			reader.GetFloat(),
-//			reader.GetFloat(),
-//			reader.GetFloat()
+//			reader.Get<float>(),
+//			reader.Get<float>(),
+//			reader.Get<float>()
 //		);
 
 //		// 没有该玩家则忽略
@@ -410,7 +410,7 @@
 
 //	// 客户端:处理其他玩家手部位置更新
 //	private void HandleHandTransformUpdate(NetPacketReader reader) {
-//		int playerId = reader.GetInt();
+//		int playerId = reader.Get<int>();
 //		bool isLeftFree = reader.GetBool();
 //		bool isRightFree = reader.GetBool();
 //		Vector3 leftLocalPosition = new Vector3(-0.4f, 0.5f, 0.4f);
@@ -418,9 +418,9 @@
 //		if (!isLeftFree) {
 //			// 左手世界坐标
 //			Vector3 leftWorldPosition = new Vector3(
-//				reader.GetFloat(),
-//				reader.GetFloat(),
-//				reader.GetFloat()
+//				reader.Get<float>(),
+//				reader.Get<float>(),
+//				reader.Get<float>()
 //			);
 //			// 转为局部坐标
 //			leftLocalPosition = _remotePlayers[playerId].transform.InverseTransformPoint(leftWorldPosition);
@@ -428,9 +428,9 @@
 //		if (!isRightFree) {
 //			// 右手世界坐标
 //			Vector3 rightWorldPosition = new Vector3(
-//				reader.GetFloat(),
-//				reader.GetFloat(),
-//				reader.GetFloat()
+//				reader.Get<float>(),
+//				reader.Get<float>(),
+//				reader.Get<float>()
 //			);
 //			// 转为局部坐标
 //			rightLocalPosition = _remotePlayers[playerId].transform.InverseTransformPoint(rightWorldPosition);
@@ -446,7 +446,7 @@
 
 //	// 客户端:处理连接成功消息
 //	private void HandleConnectionSuccess(NetPacketReader reader) {
-//		int peerCount = reader.GetInt();
+//		int peerCount = reader.Get<int>();
 //		MPMain.Logger.LogInfo("[client] 已连接, 正在加载 " + peerCount.ToString() + " 玩家");
 //		CommandConsole.Log(
 //			"Connected!\nCreating "
@@ -454,26 +454,26 @@
 //			+ " player instance(s).");
 
 //		for (int i = 0; i < peerCount; i++) {
-//			CreateRemotePlayer(reader.GetInt());
+//			CreateRemotePlayer(reader.Get<int>());
 //		}
 //	}
 
 //	// 客户端:处理加载世界种子
 //	private void HandleSeedUpdate(NetPacketReader reader) {
-//		WorldSeed = reader.GetInt();
+//		WorldSeed = reader.Get<int>();
 //		MPMain.Logger.LogInfo("[client] 加载世界, 种子号: " + WorldSeed.ToString());
 //		WorldLoader.ReloadWithSeed(new string[] { WorldSeed.ToString() });
 //	}
 
 //	// 客户端:处理创建玩家消息
 //	private void HandleCreatePlayer(NetPacketReader reader) {
-//		int playerId = reader.GetInt();
+//		int playerId = reader.Get<int>();
 //		CreateRemotePlayer(playerId);
 //	}
 
 //	// 客户端:处理移除玩家消息
 //	private void HandleRemovePlayer(NetPacketReader reader) {
-//		int playerIdToRemove = reader.GetInt();
+//		int playerIdToRemove = reader.Get<int>();
 
 //		if (_remotePlayers.ContainsKey(playerIdToRemove)) {
 //			Destroy(_remotePlayers[playerIdToRemove]);

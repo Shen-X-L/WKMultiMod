@@ -209,7 +209,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 				bestScore = score;
 				bestTransform = localPlayer.transform;
 			}
-			MPMain.LogDebug($"target: {localPlayer.gameObject.name} score: {score}");
+			MPMain.LogTest($"target: {localPlayer.gameObject.name} score: {score}");
 		}
 		// 2. 评估远端订阅玩家
 		if (EnemySyncModule.TryGetSubscribers(_net.InstanceId, out var subscribers) && subscribers != null) {
@@ -224,13 +224,13 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 					bestScore = score;
 					bestTransform = t;
 				}
-				MPMain.LogDebug($"target: {rp.remotePlayer.gameObject.name} score: {score}");
+				MPMain.LogTest($"target: {rp.remotePlayer.gameObject.name} score: {score}");
 			}
 		}
 		// 3. 无有效候选时回退默认本地玩家，否则直接赋最高分目标
 		_teeth.target = bestTransform != null ? bestTransform : ENT_Player.GetPlayer()?.transform;
 
-		MPMain.LogDebug($"CanSeeTarget: {_teeth.sight.CanSeeTarget(_teeth.target)}");
+		MPMain.LogTest($"CanSeeTarget: {_teeth.sight.CanSeeTarget(_teeth.target)}");
 
 		bool TryEvaluateCandidate(Transform candidate, IDType playerId, out float score) {
 			score = float.NegativeInfinity;
@@ -257,7 +257,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	public void HandleCustomMessage(IDType senderId, DataReader reader, bool needReply) {
 		if (_teeth == null || _net == null) return;
 
-		var message = (Message)reader.GetByte();
+		var message = (Message)reader.Get<byte>();
 		switch (message) {
 			case Message.StateChange:
 				HandleRemoteStateChange(senderId, reader);
@@ -288,7 +288,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	}
 
 	public void ReadInitialState(DataReader reader) {
-		TeethState state = (TeethState)reader.GetByte();
+		TeethState state = (TeethState)reader.Get<byte>();
 		bool geoActive = reader.GetBool();
 		if (_teeth == null || _net == null || _net.IsOwnedByMe) return;
 		_state = state;
@@ -334,7 +334,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	/// 订阅者收到状态切换广播，应用本地钻地显隐/特效表现
 	/// </summary>
 	private void HandleRemoteStateChange(IDType senderId, DataReader reader) {
-		TeethState state = (TeethState)reader.GetByte();
+		TeethState state = (TeethState)reader.Get<byte>();
 		if (_net.IsOwnedByMe || _net.OwnerId != senderId) return;
 		ChangeState(state);
 	}
@@ -397,14 +397,19 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	/// 受害者客户端收到 Teeth 所有者发来的伤害包，应用到本地玩家
 	/// </summary>
 	private void HandleRemoteDamage(IDType senderId, DataReader reader) {
-		float damage = reader.GetFloat();
+		float damage = reader.Get<float>();
 		if (_net.OwnerId != senderId) return;
 
 		var player = ENT_Player.GetPlayer();
 		if (player == null || player.IsDead()) return;
 
+		MPMain.LogTest($"health: {player.health.ToString()}");
+
 		var info = Damageable.DamageInfo.CreateDamageInfo(damage, "teeth");
-		if (player.Damage(info)) {
+		bool isKill = player.Damage(info);
+
+		MPMain.LogTest($"health: {player.health.ToString()} kill: {isKill}");
+		if (isKill) {
 			SendKillTriggered();
 			if(_teeth.GetState("chase") is AIC_Teeth_Chase chase) _killPlayerAnimation(chase);
 		}

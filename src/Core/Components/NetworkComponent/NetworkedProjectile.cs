@@ -51,7 +51,7 @@ public enum ProjectileSyncState : byte {
 	DropHand,   // Grapple: 松开手柄,钻头停留,手柄向钻头移动
 }
 
-public struct ProjectileData : INetworkSerializable<ProjectileData> {
+public struct ProjectileData  {
 	public int uniqueId;
 	public string prefabName;
 
@@ -64,33 +64,35 @@ public struct ProjectileData : INetworkSerializable<ProjectileData> {
 	public float velocityMultiplier;
 	public float lifetime;
 
-	public void Serialize(DataWriter writer) {
-		writer.Put(uniqueId);
-		writer.Put(prefabName);
+	internal static void Serialize(DataWriter writer, ProjectileData data) {
+		writer.Put(data.uniqueId);
+		writer.Put(data.prefabName);
 
-		writer.Put(position);
-		writer.Put(rotation);
-		writer.Put(velocity);
+		writer.Put(data.position);
+		writer.Put(data.rotation);
+		writer.Put(data.velocity);
 
-		writer.Put(gravity);
-		writer.Put(airResistance);
-		writer.Put(velocityMultiplier);
-		writer.Put(lifetime);
+		writer.Put(data.gravity);
+		writer.Put(data.airResistance);
+		writer.Put(data.velocityMultiplier);
+		writer.Put(data.lifetime);
 	}
 
-	public ProjectileData Deserialize(DataReader reader) {
-		uniqueId = reader.GetInt();
-		prefabName = reader.GetString();
+	internal static ProjectileData Deserialize(DataReader reader) {
+		var data = new ProjectileData {
+			uniqueId = reader.Get<int>(),
+			prefabName = reader.GetString()??"",
 
-		position = reader.GetVector3();
-		rotation = reader.GetQuaternion();
-		velocity = reader.GetVector3();
+			position = reader.Get<Vector3>(),
+			rotation = reader.Get<Quaternion>(),
+			velocity = reader.Get<Vector3>(),
 
-		gravity = reader.GetFloat();
-		airResistance = reader.GetFloat();
-		velocityMultiplier = reader.GetFloat();
-		lifetime = reader.GetFloat();
-		return this;
+			gravity = reader.Get<float>(),
+			airResistance = reader.Get<float>(),
+			velocityMultiplier = reader.Get<float>(),
+			lifetime = reader.Get<float>()
+		};
+		return data;
 	}
 
 	/// <summary>

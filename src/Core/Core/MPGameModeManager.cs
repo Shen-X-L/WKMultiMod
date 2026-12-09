@@ -17,7 +17,7 @@ public class MPGameModeManager {
 	public const string CAMPAIGN_GAME_MODE = "Campaign";
 
 	[Serializable]
-	public record class GameModeData : INetworkSerializable<GameModeData> {
+	public record class GameModeData{
 		public string gamemodeName;         // 可能重名
 		public string gameModeObjectName;   // 可能重名
 		public List<string> activeTrinkets; // 包含饰品和绑定的名称列表
@@ -25,23 +25,30 @@ public class MPGameModeManager {
 		public bool needBindSync;           // 是否需要同步绑定数据(如果饰品名称不唯一或包含绑定数据则需要同步绑定数据)
 		public int? seed;
 
-		public void Serialize(DataWriter writer) {
-			writer.Put(gamemodeName);
-			writer.Put(gameModeObjectName);
-			writer.Put(activeTrinkets);
-			writer.Put(activeSettings);
-			writer.Put(needBindSync);
-			writer.Put(seed);
+		static GameModeData() {
+			DataReader.Register<GameModeData>(Deserialize);
+			DataWriter.Register<GameModeData>(Serialize);
 		}
 
-		public GameModeData Deserialize(DataReader reader) {
-			this.gamemodeName = reader.GetString();
-			this.gameModeObjectName = reader.GetString();
-			this.activeTrinkets = reader.GetStringList();
-			this.activeSettings = reader.GetStringList();
-			this.needBindSync = reader.GetBool();
-			this.seed = reader.GetNullableInt();
-			return this;
+		public static void Serialize(DataWriter writer, GameModeData data) {
+			writer.Put(data.gamemodeName);
+			writer.Put(data.gameModeObjectName);
+			writer.Write<List<string>>(data.activeTrinkets);
+			writer.Write<List<string>>(data.activeSettings);
+			writer.Put(data.needBindSync);
+			writer.Put(data.seed);
+		}
+
+		public static GameModeData Deserialize(DataReader reader) {
+			var data = new GameModeData {
+				gamemodeName = reader.GetString() ?? "",
+				gameModeObjectName = reader.GetString() ?? "",
+				activeTrinkets = reader.Read<List<string>>(),
+				activeSettings = reader.Read<List<string>>(),
+				needBindSync = reader.GetBool(),
+				seed = reader.GetNullable<int>()
+			};
+			return data;
 		}
 	}
 

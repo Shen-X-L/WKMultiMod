@@ -61,8 +61,8 @@ public class SubTransformSyncFeature : IStateSyncFeature, IFrameUpdateFeature {
 	}
 
 	public void ReadState(DataReader reader) {
-		_targetLocalPos = reader.GetVector3();
-		_targetLocalRot = reader.GetQuaternion();
+		_targetLocalPos = reader.Get<Vector3>();
+		_targetLocalRot = reader.Get<Quaternion>();
 	}
 
 	#endregion
@@ -93,8 +93,8 @@ public class SubTransformSyncFeature : IStateSyncFeature, IFrameUpdateFeature {
 
 	public void ReadInitialState(DataReader reader) {
 		if (_subTransform == null) return;
-		_targetLocalPos = reader.GetVector3();
-		_targetLocalRot = reader.GetQuaternion();
+		_targetLocalPos = reader.Get<Vector3>();
+		_targetLocalRot = reader.Get<Quaternion>();
 
 		// 初始状态直接 Snap, 并同步更新历史缓存
 		_subTransform.localPosition = _targetLocalPos;

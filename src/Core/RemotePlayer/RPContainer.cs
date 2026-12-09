@@ -333,17 +333,35 @@ public class RPContainer {
 			PlayerObject.SetActive(true);
 			_isDead = false;
 		}
+		ref readonly var unmanaged = ref playerData.unmanagedData;
+		remotePlayer.UpdateFromPlayerData(unmanaged.position, unmanaged.rotation);
 
-		if (playerData.IsTeleport) {
-			// 使用组件的传送方法
-			remotePlayer.Teleport(playerData.Position, playerData.Rotation);
-			_remoteLeftHand.TeleportToPosition(playerData.LeftHand.Position);
-			_remoteRightHand.TeleportToPosition(playerData.RightHand.Position);
-		} else {
-			// 使用插值更新
-			remotePlayer.UpdateFromPlayerData(playerData.Position, playerData.Rotation);
-			_remoteLeftHand.UpdateFromHandData(ref playerData.LeftHand, MPSteamworks.UserSteamId);
-			_remoteRightHand.UpdateFromHandData(ref playerData.RightHand, MPSteamworks.UserSteamId);
+		_remoteLeftHand?.UpdateFromHandData(in unmanaged.LeftHand, MPSteamworks.UserSteamId);
+		_remoteRightHand?.UpdateFromHandData(in unmanaged.RightHand, MPSteamworks.UserSteamId);
+
+		ApplyHandItemUpdates(ref playerData);
+		//if (playerData.IsTeleport) {
+		//	// 使用组件的传送方法
+		//	remotePlayer.Teleport(playerData.position, playerData.rotation);
+		//	_remoteLeftHand.TeleportToPosition(playerData.LeftHand.position);
+		//	_remoteRightHand.TeleportToPosition(playerData.RightHand.position);
+		//} 
+	}
+
+	private void ApplyHandItemUpdates(ref PlayerData playerData) {
+		byte mask = playerData.handItemUpdate;
+		string[] names = playerData.itemPrefabNames;
+		if (mask == 0 || names == null || names.Length == 0) return;
+
+		bool leftUpdated = (mask & 0b01) != 0;
+		bool rightUpdated = (mask & 0b10) != 0;
+
+		if (leftUpdated && _remoteLeftHand != null && names.Length > 0) {
+			_remoteLeftHand.UpdateHandItem(playerData.unmanagedData.LeftHand.interactState, names[0]);
+		}
+
+		if (rightUpdated && _remoteRightHand != null && names.Length > 1) {
+			_remoteRightHand.UpdateHandItem(playerData.unmanagedData.RightHand.interactState, names[1]);
 		}
 	}
 

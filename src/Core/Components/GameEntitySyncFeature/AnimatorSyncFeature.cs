@@ -126,22 +126,22 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 
 	public void ReadState(DataReader reader) {
 		if (TargetAnimator == null) return;
-		ushort count = reader.GetUShort();
+		ushort count = reader.Get<ushort>();
 		for (int i = 0; i < count; i++) {
-			int id = reader.GetInt();
-			var type = (AnimatorParametersType)reader.GetByte();
+			int id = reader.Get<int>();
+			var type = (AnimatorParametersType)reader.Get<byte>();
 			switch (type) {
 				case AnimatorParametersType.Bool:
 					TargetAnimator.SetBool(id, reader.GetBool());
 					break;
 				case AnimatorParametersType.Float:
-					TargetAnimator.SetFloat(id, reader.GetFloat());
+					TargetAnimator.SetFloat(id, reader.Get<float>());
 					break;
 				case AnimatorParametersType.Integer:
-					TargetAnimator.SetInteger(id, reader.GetInt());
+					TargetAnimator.SetInteger(id, reader.Get<int>());
 					break;
 				case AnimatorParametersType.LayerWeight:
-					TargetAnimator.SetLayerWeight(id, reader.GetFloat());
+					TargetAnimator.SetLayerWeight(id, reader.Get<float>());
 					break;
 			}
 		}
@@ -154,19 +154,19 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 	public byte CustomIndex { get; set; }
 	public void HandleCustomMessage(ulong senderId, DataReader reader, bool needReply) {
 		if (Entity.IsOwnedByMe) return;
-		var command = (AnimatorCommand)reader.GetByte();
+		var command = (AnimatorCommand)reader.Get<byte>();
 
 		switch (command) {
 			case AnimatorCommand.Trigger: {
-				int hashId = reader.GetInt();
+				int hashId = reader.Get<int>();
 				ApplyTrigger(hashId);
 				break;
 			}
 
 			case AnimatorCommand.Play: {
-				int stateHash = reader.GetInt();
-				int layer = reader.GetInt();
-				float normalizedTime = reader.GetFloat();
+				int stateHash = reader.Get<int>();
+				int layer = reader.Get<int>();
+				float normalizedTime = reader.Get<float>();
 				ApplyPlay(stateHash, layer, normalizedTime);
 				break;
 			}
@@ -251,14 +251,14 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 	/// 即使 Animator 不存在或已禁用, 也必须完整消费 Reader
 	/// </summary>
 	public void ReadInitialState(DataReader reader) {
-		float speed = reader.GetFloat();
+		float speed = reader.Get<float>();
 		// Layer 状态
-		ushort layerCount = reader.GetUShort();
+		ushort layerCount = reader.Get<ushort>();
 		Animator animator = TargetAnimator;
 		for (int i = 0; i < layerCount; i++) {
-			int stateHash = reader.GetInt();
-			float normalizedTime = reader.GetFloat();
-			float weight = reader.GetFloat();
+			int stateHash = reader.Get<int>();
+			float normalizedTime = reader.Get<float>();
+			float weight = reader.Get<float>();
 			// 即使本地 Layer 数量不同, 也必须继续读取
 			if (i >= animator.layerCount) continue;
 			animator.SetLayerWeight(i, weight);
@@ -266,10 +266,10 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 				animator.Play(stateHash, i, normalizedTime);
 		}
 		// Parameters
-		ushort parameterCount = reader.GetUShort();
+		ushort parameterCount = reader.Get<ushort>();
 		for (int i = 0; i < parameterCount; i++) {
-			int hash = reader.GetInt();
-			var type = (AnimatorParametersType)reader.GetByte();
+			int hash = reader.Get<int>();
+			var type = (AnimatorParametersType)reader.Get<byte>();
 			switch (type) {
 				case AnimatorParametersType.Bool: {
 					bool value = reader.GetBool();
@@ -277,12 +277,12 @@ public class AnimatorSyncFeature : IStateSyncFeature, ICustomSyncFeature, IIniti
 					break;
 				}
 				case AnimatorParametersType.Float: {
-					float value = reader.GetFloat();
+					float value = reader.Get<float>();
 					animator.SetFloat(hash, value);
 					break;
 				}
 				case AnimatorParametersType.Integer: {
-					int value = reader.GetInt();
+					int value = reader.Get<int>();
 					animator.SetInteger(hash, value);
 					break;
 				}

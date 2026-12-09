@@ -278,9 +278,9 @@ public class NetworkedGameEntity : MonoBehaviour {
 		// 客机端开启网络接管
 		if (!IsOwnedByMe && !IsNetworkControlled) SetNetworkControl(true);
 		// 反序列化包内包含的变动 Feature 模块
-		byte dirtyCount = reader.GetByte();
+		byte dirtyCount = reader.Get<byte>();
 		for (int i = 0; i < dirtyCount; i++) {
-			byte featureIndex = reader.GetByte();
+			byte featureIndex = reader.Get<byte>();
 			if (featureIndex < _stateSyncFeatures.Count)
 				_stateSyncFeatures[featureIndex].ReadState(reader);
 		}
@@ -326,9 +326,9 @@ public class NetworkedGameEntity : MonoBehaviour {
 		// 切换为网络接管模式
 		if (!IsOwnedByMe && !IsNetworkControlled) SetNetworkControl(true);
 		// 反序列化并应用数据
-		byte featureCount = reader.GetByte();
+		byte featureCount = reader.Get<byte>();
 		for (int i = 0; i < featureCount; i++) {
-			byte featureIndex = reader.GetByte();
+			byte featureIndex = reader.Get<byte>();
 			if (featureIndex < _initialSyncFeatures.Count)
 				_initialSyncFeatures[featureIndex].ReadInitialState(reader);
 		}
