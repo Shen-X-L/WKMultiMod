@@ -130,22 +130,18 @@ public class RemotePlayer : GameEntity {
 	public override bool Damage(Damageable.DamageInfo info) {
 		_damageSourceFrame = Time.frameCount;
 		_damageSourceEntity = info.sourceEntity;
-
 		MPMain.LogDebug($"DamageInfo: {info.amount} type: {info.type} " +
 			$"source: {info.sourceEntity?.name?? "Unknown"}");
-
 		// 玩家造成的伤害 || 爆炸伤害
 		if (info.sourceEntity == ENT_Player.GetPlayer() || info.tags.Contains("explosion")) {
 			PlayerDamage(info);
 			return false;
 		}
-
 		// 生物造成的伤害
 		if (info.sourceEntity != null) {
 			EnemyDamage(info);
 			return false;
 		}
-		
 		// 其余类型不广播
 		return false;
 	}
@@ -199,18 +195,13 @@ public class RemotePlayer : GameEntity {
 	// 添加力(基础实现)
 	public override void AddForce(Vector3 v, string source = "") {
 		GameEntity sourceEntity = null;
-
 		if (_damageSourceFrame == Time.frameCount) sourceEntity = _damageSourceEntity;
-
-		MPMain.LogDebug($"source: {source} sourceEntity: {sourceEntity?.name ?? "Unknown"}");
-
 		if (sourceEntity == ENT_Player.GetPlayer() || source == "explosion")
 			// 玩家造成的力 || 爆炸推力
 			AddPlayerForce(v, source, sourceEntity);
 		else if (sourceEntity != null)
 			// 生物造成的力
 			AddEnemyForce(v, source, sourceEntity);
-		
 		_damageSourceFrame = -1;
 		_damageSourceEntity = null;
 	}

@@ -82,7 +82,7 @@ public class NetworkedClimable : MonoBehaviour, INetworkedObject {
 	}
 
 	private void OnDestroy() {
-		// 必须在注销 Handhold 映射前通知同步模块，确保还能读取网络身份并判断所有权。
+		// 必须在注销 Handhold 映射前通知同步模块, 确保还能读取网络身份并判断所有权。
 		ClimbableSyncModule.Instance?.OnNetworkedClimableDestroyed(this);
 		ClimbableSyncModule.UnregisterLookup(Handhold);
 	}

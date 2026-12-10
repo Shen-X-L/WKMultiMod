@@ -168,7 +168,7 @@ public static class Patch_AIC_Teeth_Burrow {
 		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
 			if (feature is TeethSyncFeature teethFeature){
-				teethFeature.OnChangeState("BurrowStart");
+				teethFeature.OnChangeState("burrowStart");
 				return;
 			}
 	}
@@ -177,7 +177,7 @@ public static class Patch_AIC_Teeth_Burrow {
 		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
 			if (feature is TeethSyncFeature teethFeature) {
-				teethFeature.OnChangeState("BurrowHide");
+				teethFeature.OnChangeState("burrowHide");
 				return;
 			}
 	}
@@ -186,7 +186,7 @@ public static class Patch_AIC_Teeth_Burrow {
 		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
 			if (feature is TeethSyncFeature teethFeature) {
-				teethFeature.OnChangeState("BurrowSurface");
+				teethFeature.OnChangeState("burrowSurface");
 				return;
 			}
 	}
@@ -195,7 +195,7 @@ public static class Patch_AIC_Teeth_Burrow {
 		if (!EnemySyncModule.TryGetNetworked(teeth.gameObject.GetInstanceID(), out var netEntity)) return;
 		foreach (var feature in netEntity.Features)
 			if (feature is TeethSyncFeature teethFeature) {
-				teethFeature.OnChangeState("BurrowEnd");
+				teethFeature.OnChangeState("burrowEnd");
 				return;
 			}
 	}

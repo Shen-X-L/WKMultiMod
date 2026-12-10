@@ -98,10 +98,10 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 				HandleVictimKillTriggered(senderId);
 				break;
 			case Message.Stun:
-				HandleRemoteStun();
+				HandleStun();
 				break;
 			case Message.StunRecover:
-				HandleRemoteStunRecover();
+				HandleStunRecover();
 				break;
 			default:
 				MPMain.LogWarning($"[MP PhageSF] Unknown PhageSync message: {message}");
@@ -124,6 +124,10 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		StunRecover = 3	// 噬菌体恢复 切换状态(绿灯)
 	}
 
+	/// <summary>
+	/// 攻击命中其他远程玩家, 发送信号让其添加感染perk和击杀判定
+	/// 接收函数: <see cref="HandleAttackHit"/>
+	/// </summary>
 	private void SendAttackHit(IDType targetId) {
 		if (_netEntity == null || _phage == null || !_netEntity.IsOwnedByMe) return;
 		EnemySyncModule.Instance.SendCustomFeature(
@@ -132,6 +136,10 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 			needReply: false);
 	}
 
+	/// <summary>
+	/// 所有者Phage眩晕 广播
+	/// 接收函数: <see cref="HandleStun"/>
+	/// </summary>
 	private void SendStunEvent() {
 		if (_netEntity == null || !_netEntity.IsOwnedByMe) return;
 		// 主机触发眩晕, 向所有客户端广播
@@ -141,6 +149,10 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 			needReply: false);
 	}
 
+	/// <summary>
+	/// 所有者Phage恢复 广播
+	/// 接收函数: <see cref="HandleStunRecover"/>
+	/// </summary>
 	private void SendStunRecoverEvent() {
 		if (_netEntity == null || !_netEntity.IsOwnedByMe) return;
 		// 主机触发眩晕恢复, 向所有客户端广播
@@ -152,6 +164,9 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 
 	/// <summary>
 	/// 玩家收到所有者的 Phage攻击当前玩家
+	/// 发送函数: <see cref="SendAttackHit"/>
+	/// 如果击杀玩家 发送被击杀信号
+	/// 接收函数: <see cref="HandleVictimKillTriggered"/>
 	/// </summary>
 	private void HandleAttackHit(IDType senderId) {
 		// 只有 Phage 当前所有者可以发起攻击命中事件
@@ -173,7 +188,8 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 	}
 
 	/// <summary>
-	/// 所有者收到 Phage击杀玩家
+	/// 所有者收到 Phage击杀玩家 设置动画行为
+	/// 发送函数: <see cref="HandleAttackHit"/>
 	/// </summary>
 	private void HandleVictimKillTriggered(IDType senderId) {
 		// 只有 Phage 的所有者负责执行权威动画和定身行为
@@ -199,7 +215,11 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		}
 	}
 
-	private void HandleRemoteStun() {
+	/// <summary>
+	/// Phage眩晕
+	/// 发送函数: <see cref="SendStunEvent"/>
+	/// </summary>
+	private void HandleStun() {
 		if (_phage == null || _netEntity.IsOwnedByMe) return;
 		// 客户端接收到主机的眩晕同步, 执行本地表现
 		_phage.clipHandler?.PlaySound("phage:stun");
@@ -207,7 +227,11 @@ public class PhageSyncFeature : IStateSyncFeature, ICustomSyncFeature {
 		_phage.stunEvent?.Invoke();
 	}
 
-	private void HandleRemoteStunRecover() {
+	/// <summary>
+	/// Phage恢复
+	/// 发送函数: <see cref="SendStunRecoverEvent"/>
+	/// </summary>
+	private void HandleStunRecover() {
 		if (_phage == null || _netEntity.IsOwnedByMe) return;
 		// 客户端接收到主机的眩晕恢复同步
 		_phage.stunRecoverEvent?.Invoke();

@@ -2,7 +2,7 @@ DEN_Teeth隐藏disableAI
 
 难绷朝向向量靠tmd线性插值 
 GetFacingNormal为什么会突然为y轴骤减 气笑了 levelMask = 65536 = 2^16 只检测Navmesh
-HandleRemoteDamage死不了???
+进入处决有问题 仅控制镜头+手部 身体不变
 
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation

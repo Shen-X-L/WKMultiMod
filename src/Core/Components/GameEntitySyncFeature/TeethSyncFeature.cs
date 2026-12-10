@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Security.Principal;
 using UnityEngine;
+using UnityEngine.InputSystem.LowLevel;
 using WKMPMod.Core;
 using WKMPMod.Data;
 using WKMPMod.NetWork;
@@ -21,7 +22,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	#region[内部类]
 
 	/// <summary>
-	/// 内部状态机: 所有者自行迭代，订阅者根据状态信号驱动表现层
+	/// 内部状态机: 所有者自行迭代, 订阅者根据状态信号驱动表现层
 	/// </summary>
 	internal enum TeethState : byte {
 		None,
@@ -63,6 +64,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	private readonly NetworkedGameEntity _net;
 	private TeethState _state = TeethState.None;
 	private bool _killAnimationStarted;
+
 
 	#endregion
 
@@ -136,13 +138,13 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		switch (_state) {
 			case TeethState.BurrowStart:
 			case TeethState.BurrowHide:
-				// 钻入过程被中断，重新开始原版钻地协程
+				// 钻入过程被中断, 重新开始原版钻地协程
 				_teeth.ChangeState("burrow");
 				break;
 
 			case TeethState.BurrowSurface:
 			case TeethState.BurrowEnd:
-				// 钻出过程被中断，直接完成钻出
+				// 钻出过程被中断, 直接完成钻出
 				_teeth.geoRoot.gameObject.SetActive(true);
 				_teeth.handParticle.Play();
 				_teeth.screenHandEffect.Play();
@@ -155,11 +157,9 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 			case TeethState.Chase:
 				_teeth.ChangeState("chase");
 				break;
-
 			case TeethState.Retreat:
 				_teeth.ChangeState("retreat");
 				break;
-
 			case TeethState.None:
 			case TeethState.KillPlayer:
 			default:
@@ -209,7 +209,6 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 				bestScore = score;
 				bestTransform = localPlayer.transform;
 			}
-			MPMain.LogTest($"target: {localPlayer.gameObject.name} score: {score}");
 		}
 		// 2. 评估远端订阅玩家
 		if (EnemySyncModule.TryGetSubscribers(_net.InstanceId, out var subscribers) && subscribers != null) {
@@ -224,13 +223,10 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 					bestScore = score;
 					bestTransform = t;
 				}
-				MPMain.LogTest($"target: {rp.remotePlayer.gameObject.name} score: {score}");
 			}
 		}
-		// 3. 无有效候选时回退默认本地玩家，否则直接赋最高分目标
+		// 3. 无有效候选时回退默认本地玩家, 否则直接赋最高分目标
 		_teeth.target = bestTransform != null ? bestTransform : ENT_Player.GetPlayer()?.transform;
-
-		MPMain.LogTest($"CanSeeTarget: {_teeth.sight.CanSeeTarget(_teeth.target)}");
 
 		bool TryEvaluateCandidate(Transform candidate, IDType playerId, out float score) {
 			score = float.NegativeInfinity;
@@ -260,7 +256,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		var message = (Message)reader.Get<byte>();
 		switch (message) {
 			case Message.StateChange:
-				HandleRemoteStateChange(senderId, reader);
+				HandleStateChange(senderId, reader);
 				break;
 			case Message.Damage:
 				HandleRemoteDamage(senderId, reader);
@@ -293,6 +289,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		if (_teeth == null || _net == null || _net.IsOwnedByMe) return;
 		_state = state;
 		if (_teeth.geoRoot != null) _teeth.geoRoot.gameObject.SetActive(geoActive);
+		ChangeState(state);
 	}
 
 	#endregion
@@ -303,12 +300,18 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	/// 所有者: 状态机切换时同步内部状态并广播钻地阶段变化
 	/// </summary>
 	public void OnChangeState(string newState) {
+		MPMain.LogTest($"OnChangeState: {newState}");
 		if (_net == null || !_net.IsOwnedByMe) return;
 
 		TeethState mapped = newState switch {
+			"burrowStart" => TeethState.BurrowStart,
+			"burrowHide" => TeethState.BurrowHide,
+			"burrowSurface" => TeethState.BurrowSurface,
+			"burrowEnd" => TeethState.BurrowEnd,
 			"chase" => TeethState.Chase,
 			"retreat" => TeethState.Retreat,
 			"wander" => TeethState.Wander,
+			"killPlayer" => TeethState.KillPlayer,
 			_ => _state
 		};
 
@@ -319,9 +322,11 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	}
 
 	/// <summary>
-	/// 所有者广播钻地阶段（可在钻地流程对应节点调用）
+	/// 所有者广播状态机阶段 (可在钻地流程对应节点调用)
+	/// 接收函数: <see cref="HandleStateChange"/>
 	/// </summary>
 	private void BroadcastState(TeethState state) {
+		MPMain.LogTest($"BroadcastState: {state}");
 		if (_net == null || !_net.IsOwnedByMe || !EnemySyncModule.Instance.IsEnabled) return;
 		_state = state;
 		EnemySyncModule.Instance.BroadcastCustomFeature(
@@ -331,9 +336,10 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	}
 
 	/// <summary>
-	/// 订阅者收到状态切换广播，应用本地钻地显隐/特效表现
+	/// 订阅者收到状态切换广播, 应用本地钻地显隐/特效表现
+	/// 发送函数: <see cref="BroadcastState"/>
 	/// </summary>
-	private void HandleRemoteStateChange(IDType senderId, DataReader reader) {
+	private void HandleStateChange(IDType senderId, DataReader reader) {
 		TeethState state = (TeethState)reader.Get<byte>();
 		if (_net.IsOwnedByMe || _net.OwnerId != senderId) return;
 		ChangeState(state);
@@ -380,7 +386,6 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 				}
 				_state = TeethState.Wander;
 				break;
-
 			case TeethState.Chase:
 			case TeethState.Retreat:
 			case TeethState.KillPlayer:
@@ -394,68 +399,8 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	#region[伤害与击杀交互]
 
 	/// <summary>
-	/// 受害者客户端收到 Teeth 所有者发来的伤害包，应用到本地玩家
-	/// </summary>
-	private void HandleRemoteDamage(IDType senderId, DataReader reader) {
-		float damage = reader.Get<float>();
-		if (_net.OwnerId != senderId) return;
-
-		var player = ENT_Player.GetPlayer();
-		if (player == null || player.IsDead()) return;
-
-		MPMain.LogTest($"health: {player.health.ToString()}");
-
-		var info = Damageable.DamageInfo.CreateDamageInfo(damage, "teeth");
-		bool isKill = player.Damage(info);
-
-		MPMain.LogTest($"health: {player.health.ToString()} kill: {isKill}");
-		if (isKill) {
-			SendKillTriggered();
-			if(_teeth.GetState("chase") is AIC_Teeth_Chase chase) _killPlayerAnimation(chase);
-		}
-	}
-
-	/// <summary>
-	/// 本地玩家被 Teeth 击杀时调用，单播通知 Teeth 所有者
-	/// </summary>
-	public void SendKillTriggered() {
-		if (_net == null || !_net.HasOwner || _net.IsOwnedByMe || !EnemySyncModule.Instance.IsEnabled) return;
-		EnemySyncModule.Instance.SendCustomFeature(
-			_net.OwnerId, _net.InstanceId, CustomIndex,
-			writer => writer.Put((byte)Message.KillTriggered),
-			needReply: false);
-	}
-
-	/// <summary>
-	/// 所有者收到受害者击杀通知，执行防重入的击杀定身与动画表现
-	/// </summary>
-	private void HandleKillTriggered(IDType senderId) {
-		if (_net == null || !_net.IsOwnedByMe || _teeth == null) return;
-		if (_killAnimationStarted) return;
-		_killAnimationStarted = true;
-		_state = TeethState.KillPlayer;
-
-		bool tempLocked = _locked(_teeth);
-		_teeth.StartCoroutine(KillOtherPlayerAnimation());
-		IEnumerator KillOtherPlayerAnimation() {
-			try {
-				_locked(_teeth) = true;
-				yield return new WaitForSeconds(1f);
-				AnimatorInterceptor.OnSetTriggerStr(_teeth.anim, "killplayer");
-				yield return new WaitForSeconds(1.8f);
-			} finally {
-				if (_teeth != null) {
-					_locked(_teeth) = tempLocked;
-					AnimatorInterceptor.OnPlayHash(_teeth.anim, RESET_ANIMA_HASH, 0, 0f);
-				}
-				_killAnimationStarted = false;
-				if (_state == TeethState.KillPlayer) _state = TeethState.Wander;
-			}
-		}
-	}
-
-	/// <summary>
-	/// 所有者命中远端玩家或远端道具时，单播伤害消息给对应目标玩家
+	/// 所有者命中远端玩家或远端道具时, 单播伤害消息给对应目标玩家
+	/// 接收函数: <see cref="HandleRemoteDamage"/>
 	/// </summary>
 	public void OnAttackHit(DEN_Teeth teeth, GameEntity hitEntity, float damage) {
 		IDType targetId;
@@ -470,8 +415,75 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 
 		EnemySyncModule.Instance.SendCustomFeature(
 			targetId, _net.InstanceId, CustomIndex,
-			writer => { writer.Put((byte)Message.Damage); writer.Put(damage);},
+			writer => { writer.Put((byte)Message.Damage); writer.Put(damage); },
 			needReply: false);
+	}
+
+	/// <summary>
+	/// 受害者客户端收到 Teeth 所有者发来的伤害包, 应用到本地玩家
+	/// 发送函数: <see cref="OnAttackHit"/>
+	/// </summary>
+	private void HandleRemoteDamage(IDType senderId, DataReader reader) {
+		float damage = reader.Get<float>();
+		if (_net.OwnerId != senderId) return;
+		var player = ENT_Player.GetPlayer();
+		if (player == null || player.IsDead()) return;
+		MPMain.LogTest($"health: {player.health.ToString()}");
+		// 构建伤害
+		var info = Damageable.DamageInfo.CreateDamageInfo(damage, "teeth");
+		bool isKill = player.Damage(info);
+		// 击杀判定
+		MPMain.LogTest($"health: {player.health.ToString()} kill: {isKill}");
+		if (isKill) {
+			SendKillTriggered();
+			if (_teeth.GetState("chase") is AIC_Teeth_Chase chase && !_killAnimationStarted) {
+				_killAnimationStarted = true;
+				MPMain.LogTest("PlayerAnimation");
+				_teeth.StartCoroutine(_killPlayerAnimation(chase)); 
+			}
+		}
+	}
+
+	/// <summary>
+	/// 本地玩家被 Teeth 击杀时调用, 单播通知 Teeth 所有者
+	/// 接收函数: <see cref="HandleKillTriggered"/>
+	/// </summary>
+	public void SendKillTriggered() {
+		if (_net == null || !_net.HasOwner || _net.IsOwnedByMe || !EnemySyncModule.Instance.IsEnabled) return;
+		EnemySyncModule.Instance.SendCustomFeature(
+			_net.OwnerId, _net.InstanceId, CustomIndex,
+			writer => writer.Put((byte)Message.KillTriggered),
+			needReply: false);
+	}
+
+	/// <summary>
+	/// 所有者收到受害者击杀通知, 执行防重入的击杀定身与动画表现
+	/// 发送函数: <see cref="SendKillTriggered"/>
+	/// </summary>
+	private void HandleKillTriggered(IDType senderId) {
+		MPMain.LogTest("HandleKillTriggered");
+		if (_net == null || !_net.IsOwnedByMe || _teeth == null) return;
+		if (_killAnimationStarted) return;
+		_killAnimationStarted = true;
+		_state = TeethState.KillPlayer;
+
+		bool tempLocked = _locked(_teeth);
+		_teeth.StartCoroutine(KillOtherPlayerAnimation());
+		IEnumerator KillOtherPlayerAnimation() {
+			try {
+				OnChangeState("killPlayer");
+				_locked(_teeth) = true;
+				AnimatorInterceptor.OnSetTriggerStr(_teeth.anim, "killplayer");
+				yield return new WaitForSeconds(2.8f);
+			} finally {
+				if (_teeth != null) {
+					_locked(_teeth) = tempLocked;
+					AnimatorInterceptor.OnPlayHash(_teeth.anim, RESET_ANIMA_HASH, 0, 0f);
+				}
+				_killAnimationStarted = false;
+				if (_state == TeethState.KillPlayer) OnChangeState("wander"); ;
+			}
+		}
 	}
 
 	#endregion

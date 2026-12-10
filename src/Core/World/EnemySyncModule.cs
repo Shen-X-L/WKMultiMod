@@ -21,7 +21,7 @@ namespace WKMPMod.World;
 #region[优化实体订阅者分组]
 
 /// <summary>
-/// 自定义结构体数组包装，用于作为订阅者分组字典的键
+/// 自定义结构体数组包装, 用于作为订阅者分组字典的键
 /// </summary>
 public readonly struct GroupKey<T> : IEquatable<GroupKey<T>> where T : struct {
 	private readonly T[] _array;
