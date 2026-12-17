@@ -126,18 +126,16 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 					// 每次进入主菜单, 彻底清理旧对象, 防止重复创建
 					if (_mpButton != null) Destroy(_mpButton);
 					if (_mpScreen != null) Destroy(_mpScreen);
-
 					// 获取根节点引用
 					if (!CacheRoots()) return;
-
 					// 初始化主菜单按钮
 					CreateMenuButton();
-
 					// 初始化联机屏幕
 					CreateLobbyScreen();
-
+					MPMain.LogDebug("C");
 					// 连接按钮与屏幕
 					Initialize();
+					MPMain.LogDebug("D");
 				} catch (Exception ex) {
 					// 捕获所有未预期的崩溃, 并记录日志
 					MPMain.LogError(Localization.GetLog("UI_Manager.CreateMenuUIFailed", ex.Message));
@@ -205,7 +203,6 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 	public void CreateLobbyScreen() {
 		// 准备和克隆UI容器
 		if (!PrepareRootContainers()) return;
-
 		// 设置标签页按钮和内容
 		if (!SetupTabButtons()) return;
 		if (!SetupTabContents()) return;
@@ -221,32 +218,26 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 
 		GameObject? templateScreen = screenContent.transform.Find("Play Menu")?.gameObject;
 		if (templateScreen == null) return Error(Localization.GetLog("UI_Manager.PlayMenuTemplateNotFound"));
-
 		// 克隆大厅屏幕
 		IsCloningMultiplayerMenu = true; // 开启拦截标记
 		_mpScreen = Instantiate(templateScreen, screenContent.transform);
 		IsCloningMultiplayerMenu = false; // 关闭拦截标记
 		_mpScreen.name = "Multi Play Menu";
 		_mpScreen.transform.SetSiblingIndex(0);
-
 		// 缓存核心容器
 		_lobbyPaneContainer = _mpScreen.transform.Find(PLAY_PANE_PATH)?.gameObject;
 		if (_lobbyPaneContainer == null) return Error(Localization.GetLog("UI_Manager.LobbyPaneContainerPathError"));
 		_lobbyPaneContainer.name = "Lobby Pane";
-
 		// 清理不需要的元素
-		Destroy(_mpScreen.transform.Find("GamemodeScreen").gameObject);
-		Destroy(_lobbyPaneContainer.transform.Find("Facility Button").gameObject);
-		Destroy(_lobbyPaneContainer.transform.Find("Play Scroll View").gameObject);
-		Destroy(_lobbyPaneContainer.transform.Find("Tab Selection").gameObject);
-
+		Destroy(_mpScreen.transform.Find("GamemodeScreen")?.gameObject);
+		Destroy(_lobbyPaneContainer.transform.Find("Facility Button")?.gameObject);
+		Destroy(_lobbyPaneContainer.transform.Find("Play Scroll View")?.gameObject);
+		Destroy(_lobbyPaneContainer.transform.Find("Tab Selection")?.gameObject);
 		// 修复UI_LerpOpen组件可能存在的目标位置和缩放问题,防止界面打开动画异常
 		FixLerpComponent(_lobbyPaneContainer);
-
 		// 缓存模式变体容器
 		_mutators = _lobbyPaneContainer.transform.Find("Mutators")?.gameObject;
 		if (_mutators == null) return Error(Localization.GetLog("UI_Manager.MutatorsContainerPathError"));
-
 		return true;
 	}
 
@@ -449,7 +440,6 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 		GameObject menu = _mainMenu!.Find(MAIN_MENU_PATH).gameObject;
 		var uI_MenuComponent = menu.GetComponent<UI_Menu>();
 		menuButtonComponent.Initialize(uI_MenuComponent);
-
 	}
 
 	#endregion
