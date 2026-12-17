@@ -94,17 +94,6 @@ public class TargetSyncFeature : IFrameUpdateFeature, ICustomSyncFeature {
 		Array.Resize(ref tags, tags.Length - 1);
 	}
 
-	public void EnableLocalPlayerTargeting_Teeth() {
-		// 视线组件修改: 添加图层 8 (Player) 到 AI 视线检测
-		if (Identity.AIEntity?.sight != null){
-			Identity.AIEntity.sight.sightMask.value |= 1 << 8;
-			if (TargetComponent == null) return;
-			TargetComponent.targetScanMask.value = Identity.AIEntity.sight.sightMask.value;
-		}
-		AddTag(ref TargetComponent.targetScanTags, "Player");
-		AddTag(ref TargetComponent.targetScanTags, "Grub");
-	}
-
 	#endregion
 
 	#region[运行时状态]

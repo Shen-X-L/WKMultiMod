@@ -1,9 +1,14 @@
-DEN_Teeth隐藏disableAI
+DEN_Teeth进入处决有问题 仅控制镜头+手部 身体不变
 
-难绷朝向向量靠tmd线性插值 
-GetFacingNormal为什么会突然为y轴骤减 气笑了 levelMask = 65536 = 2^16 只检测Navmesh
-进入处决有问题 仅控制镜头+手部 身体不变
+DEN_VentThing
+1. 解决索敌
+2. 解决抓住后所有权转移
+3. 注视后缩回问题
+4. 抓住后手部对象位置需要偏移
 
+索敌: 仅索敌
+
+DEN_Turret
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation
 ENV_BearTrap

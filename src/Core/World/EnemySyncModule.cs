@@ -56,10 +56,14 @@ public class CollectionGroupingManager<K, V> : IDisposable where K : struct, IEq
 	private readonly List<K[]> _rentedArrays = new();
 	private readonly Stack<List<V>> _listPool = new();
 
+	/// <summary>构造函数: 初始化分组字典与容量</summary>
 	public CollectionGroupingManager(int capacity = 32) {
 		_groupedData = new Dictionary<GroupKey<K>, List<V>>(capacity);
 	}
 
+	/// <summary>
+	/// 清空所有分组: 回收 List 到对象池、归还租用的数组、清空字典
+	/// </summary>
 	public void Clear() {
 		foreach (var kvp in _groupedData) {
 			var set = kvp.Value;
@@ -74,12 +78,18 @@ public class CollectionGroupingManager<K, V> : IDisposable where K : struct, IEq
 		_rentedArrays.Clear();
 	}
 
+	/// <summary>
+	/// 释放资源: 清空后置空字典与列表池, 之后不可再使用
+	/// </summary>
 	public void Dispose() {
 		Clear();
 		_groupedData = null;
 		_listPool.Clear();
 	}
 
+	/// <summary>
+	/// 记录实体订阅组合: 将订阅者集合排序并计算 hash 生成组键, 把实体加入对应分组的列表
+	/// </summary>
 	public void Record(V entityId, HashSet<K> subscribers) {
 		if (subscribers == null || subscribers.Count == 0) return;
 		int count = subscribers.Count;
@@ -120,6 +130,7 @@ public class CollectionGroupingManager<K, V> : IDisposable where K : struct, IEq
 	}
 
 	#endregion
+
 	public int Count => _groupedData.Count;
 
 	public bool TryGetValue(GroupKey<K> key, out List<V> valueList) {
@@ -140,16 +151,19 @@ public enum EnemySyncAction : byte {
 	OwnerAbandon = 3,          // 所有权放弃: 所有者广播放弃所有权
 	SubscriptionRequest = 4,   // 订阅请求: 向所有者请求订阅状态
 	UnsubscriptionRequest = 5, // 退订阅请求: 向所有者取消订阅
-	SnapshotRequest = 6,       // 快照请求: 客机请求主机发送 (生物所有者表 / 生物死亡表)
-	SnapshotChunk = 7,         // 快照分片: 主机发送的快照数据
+	OwnerTransfer = 6,         // 所有权转移: 转移实体所有权 (新所有者附带订阅者列表)
 
-	StateBatch = 10,           // 状态更新包: 所有者发送变动模块状态
-	Damage = 11,               // 伤害请求: 向所有者转发伤害信息
-	Kill = 12,                 // 死亡广播: 所有者广播生物死亡
-	Create = 13,               // 生物创建: 预留
-	CustomFeature = 14,        // 自定义模块同步消息
-	CustomFeatureReply = 15,   // 自定义模块失败回复
-	InitialStateBatch = 16,    // 初始完整状态包: 所有者向新订阅者发送初始状态
+	Heartbeat = 10,             // 心跳包: 所有者向订阅者发送保活心跳
+	StateBatch = 11,           // 状态更新包: 所有者发送变动模块状态
+	Damage = 12,               // 伤害请求: 向所有者转发伤害信息
+	Kill = 13,                 // 死亡广播: 所有者广播生物死亡
+	Create = 14,               // 生物创建: 预留
+	CustomFeature = 15,        // 自定义模块同步消息
+	CustomFeatureReply = 16,   // 自定义模块失败回复
+	InitialStateBatch = 17,    // 初始完整状态包: 所有者向新订阅者发送初始状态
+
+	SnapshotRequest = 20,       // 快照请求: 客机请求主机发送 (生物所有者表 / 生物死亡表)
+	SnapshotChunk = 21,         // 快照分片: 主机发送的快照数据
 }
 
 #endregion
@@ -258,11 +272,14 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 	private int _maxScanPerFrame = 50;
 	private int _maxSyncPerFrame = 20;
 	private float _timer = 0f;
-	private bool _isScanning = false;
-	private int _scanIndex = 0;
-	private bool _isSweeping = false;
-	private int _groupIndex = 0;
+	private bool _isScanning = false;	// 状态机状态
+	private int _scanIndex = 0;			// 上一次处理索引
+	private bool _isSweeping = false;	// 状态机状态
+	private int _groupIndex = 0;		// 上一次处理索引
 	private int _entityIndexWithinGroup = 0;
+
+	private float _heartbeatInterval = 0.8f;
+	private float _heartbeatTimer = 0f;
 
 	private readonly List<NetworkedGameEntity> _batchBuffer;
 	private readonly List<int> _localKeysCache = new();
@@ -394,7 +411,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		if (module == null || !module.IsEnabled) return;
 
 		var action = (EnemySyncAction)reader.Get<byte>();
-		if (action != EnemySyncAction.StateBatch) MPMain.LogDebug(action.ToString());
+		if (action != EnemySyncAction.StateBatch 
+			&& action != EnemySyncAction.Heartbeat) MPMain.LogDebug(action.ToString());
 		try {
 			switch (action) {
 				case EnemySyncAction.OwnerRequest:
@@ -435,6 +453,12 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 					break;
 				case EnemySyncAction.InitialStateBatch:
 					module.HandleInitialStateBatch(senderId, reader);
+					break;
+				case EnemySyncAction.Heartbeat:
+					module.HandleHeartbeat(reader);
+					break;
+				case EnemySyncAction.OwnerTransfer:
+					module.HandleOwnerTransfer(senderId, reader);
 					break;
 				default:
 					MPMain.LogWarning($"[MP EnemySync] Unknown action: {action}");
@@ -513,6 +537,8 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		FlushAbandonBuffer();
 		// 3. 分帧发送阶段: 扫描完成后, 分帧将数据冲刷给客户端
 		if (_isSweeping) FlushNextBatch();
+		// 4. 心跳保活阶段: 按周期分帧向订阅者发送静止/无脏更新实体的心跳
+		TickHeartbeat(deltaTime);
 	}
 
 	private void StartNewScanCycle() {
@@ -657,6 +683,29 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 		}
 	}
 
+	/// <summary>
+	/// 轮询心跳计时器并触发心跳发送
+	/// </summary>
+	private void TickHeartbeat(float deltaTime) {
+		if (_entitySubscribers.Count == 0) return;
+
+		_heartbeatTimer += deltaTime;
+		if (_heartbeatTimer < _heartbeatInterval) return;
+		_heartbeatTimer = 0f;
+
+		using var groupManager = new CollectionGroupingManager<IDType, int>();
+		foreach (var (sceneId, subs) in _entitySubscribers) {
+			if (subs == null || subs.Count == 0) continue;
+			if (!enemies.TryGetValue(sceneId, out var identity)
+				|| identity == null || !identity.IsOwnedByMe || identity.IsRemoved()) continue;
+
+			groupManager.Record(sceneId, subs);
+		}
+
+		foreach (var kvp in groupManager) 
+			if (kvp.Value != null && kvp.Value.Count > 0) 
+				BroadcastHeartbeatBatch(kvp.Key.Span, kvp.Value);
+	}
 	/// <summary>
 	/// 分帧向客户端补发快照 (生物死亡表 生物所有者表)
 	/// 接收函数: <see cref="HandleSnapshotChunk"/>
@@ -1006,6 +1055,37 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 			pending.RemoveAll(id => id == friend.Id);
 	}
 
+	/// <summary>
+	/// 外部调用 API: 转移单个实体的所有权, 更新本地状态, 通知订阅者与新所有者, 并按参数决定旧所有者是否转为订阅者
+	/// </summary>
+	/// <param name="sceneId">实体场景共识 ID</param>
+	/// <param name="newOwnerId">新所有者 ID</param>
+	/// <param name="subscribeAfterTransfer">旧所有者在转移后是否向新所有者发起订阅</param>
+	public void TransferOwnership(int sceneId, IDType newOwnerId, bool subscribeAfterTransfer) {
+		if (!MPCore.CanSync || !IsEnabled || sceneId == 0 || newOwnerId == 0) return;
+		// 非所有者 || 无订阅者 || 所有权自我转移 -> 不网络发送
+		if (!_entitySubscribers.TryGetValue(sceneId, out var currentSubs)
+			|| currentSubs == null || currentSubs.Count == 0
+			|| newOwnerId == MPSteamworks.UserSteamId)
+			return;
+		// 本地重设所有者
+		_entityOwners[sceneId] = newOwnerId;
+		if (enemies.TryGetValue(sceneId, out var identity) && identity != null) 
+			identity.SetOwner(newOwnerId);
+		_entitySubscribers.Remove(sceneId);
+		// 构建订阅者列表 (排除无效 ID 与新所有者, 按需包含本机旧所有者)
+		var subList = RentList<IDType>();
+		foreach (var subId in currentSubs) if (subId != 0 && subId != newOwnerId) 
+			subList.Add(subId);
+		if (subscribeAfterTransfer) 
+			subList.Add(MPSteamworks.UserSteamId);
+		// 通知原订阅者 (不含订阅者列表) 并向新所有者发送所有权转移包 (附带订阅者列表)
+		SendOwnerTransfer(sceneId, newOwnerId, subList);
+		// 旧所有者按参数决定是否向新所有者订阅该实体
+		if (subscribeAfterTransfer) SendSubscriptionRequest(new[] { sceneId }, newOwnerId);
+		ReturnList(subList);
+	}
+
 	#endregion
 
 	#region[网络数据发送]
@@ -1259,6 +1339,51 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 
 		foreach (var subscriberId in subGroup)
 			MPSteamworks.Instance.SendToPeer(subscriberId, writer, SendType.Reliable | SendType.NoNagle);
+	}
+
+	/// <summary>
+	/// 向指定订阅者组发送心跳包<br/>
+	/// 接收函数: <see cref="HandleHeartbeat"/>
+	/// </summary>
+	private void BroadcastHeartbeatBatch(ReadOnlySpan<IDType> subscribers, IReadOnlyList<int> sceneIds) {
+		if (!MPCore.CanSync || !IsEnabled || subscribers.Length == 0 || sceneIds == null || sceneIds.Count == 0) return;
+
+		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
+		writer.Put((byte)EnemySyncAction.Heartbeat);
+		writer.Put(sceneIds.Count);
+		for (int i = 0; i < sceneIds.Count; i++) writer.Put(sceneIds[i]);
+
+		for (int i = 0; i < subscribers.Length; i++) {
+			IDType targetId = subscribers[i];
+			if (targetId == 0 || targetId == MPSteamworks.UserSteamId) continue;
+			MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Unreliable | SendType.NoNagle);
+		}
+	}
+
+	/// <summary>
+	/// 网络发送函数: 向订阅者发送所有权转移通知, 并仅向新所有者附带订阅者列表<br/>
+	/// 接收函数: <see cref="HandleOwnerTransfer"/>
+	/// </summary>
+	private void SendOwnerTransfer(int sceneId, IDType newOwnerId, IReadOnlyList<IDType> subscribers) {
+		if (!MPCore.CanSync || !IsEnabled || sceneId == 0 || newOwnerId == 0) return;
+		// 订阅者数据包
+		var subWriter = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.EnemySync);
+		subWriter.Put((byte)EnemySyncAction.OwnerTransfer);
+		subWriter.Put(sceneId);
+		subWriter.Put(newOwnerId);
+		for (int i = 0; i < subscribers.Count; i++) {
+			IDType subId = subscribers[i];
+			if (subId == 0 || subId == MPSteamworks.UserSteamId || subId == newOwnerId) continue;
+			MPSteamworks.Instance.SendToPeer(subId, subWriter, SendType.Reliable);
+		}
+		// 发送者数据包
+		var ownerWriter = GetWriter(MPSteamworks.UserSteamId, newOwnerId, PacketType.EnemySync);
+		ownerWriter.Put((byte)EnemySyncAction.OwnerTransfer);
+		ownerWriter.Put(sceneId);
+		ownerWriter.Put(newOwnerId);
+		ownerWriter.Put(subscribers.Count);
+		for (int i = 0; i < subscribers.Count; i++) ownerWriter.Put(subscribers[i]);
+		MPSteamworks.Instance.SendToPeer(newOwnerId, ownerWriter, SendType.Reliable);
 	}
 
 	#endregion
@@ -1628,6 +1753,72 @@ public class EnemySyncModule : Singleton<EnemySyncModule>, ISyncModule {
 				SendUnsubscriptionRequest(unsubList, senderId);
 			ReturnList(unsubList);
 		}
+	}
+
+	/// <summary>
+	/// 接收实体心跳包: 刷新对应远程实体的接收时间戳<br/>
+	/// 发送函数: <see cref="SendHeartbeat"/>
+	/// </summary>
+	private void HandleHeartbeat(DataReader reader) {
+		if (!MPCore.CanSync || !IsEnabled) return;
+
+		int count = reader.Get<int>();
+		if (count < 0 || count > 4096) return;
+
+		for (int i = 0; i < count; i++) {
+			int sceneId = reader.Get<int>();
+			if (sceneId == 0) continue;
+			if (enemies.TryGetValue(sceneId, out var identity) && identity != null && !identity.IsOwnedByMe) {
+				identity.RefreshNetworkRecvTime();
+			}
+		}
+	}
+
+	/// <summary>
+	/// 接收单个实体的所有权转移包: 仅新所有者读取并建立订阅者列表且接管实体, 非新所有者更新归属与订阅状态<br/>
+	/// 发送函数: <see cref="SendOwnerTransfer"/>
+	/// </summary>
+	private void HandleOwnerTransfer(IDType senderId, DataReader reader) {
+		if (!MPCore.CanSync || !IsEnabled) return;
+
+		int sceneId = reader.Get<int>();
+		IDType newOwnerId = reader.Get<IDType>();
+		if (sceneId == 0 || newOwnerId == 0) return;
+		// 是否是新所有者
+		bool isNewOwner = newOwnerId == MPSteamworks.UserSteamId;
+		List<IDType>? incomingSubscribers = null;
+		// 是新所有者 构建订阅者
+		if (isNewOwner) {
+			int subCount = reader.Get<int>();
+			if (subCount < 0 || subCount > 4096) return;
+			incomingSubscribers = new List<IDType>(subCount);
+			for (int i = 0; i < subCount; i++) {
+				IDType subId = reader.Get<IDType>();
+				if (subId != 0 && subId != MPSteamworks.UserSteamId) 
+					incomingSubscribers.Add(subId);
+			}
+		}
+		// 设置所有者
+		_entityOwners[sceneId] = newOwnerId;
+		if (enemies.TryGetValue(sceneId, out var identity) && identity != null) {
+			identity.SetOwner(newOwnerId);
+			if (isNewOwner) identity.SetNetworkControl(false);
+		}
+		// 构建订阅者列表
+		if (isNewOwner) {
+			if (!_entitySubscribers.TryGetValue(sceneId, out var subs)) {
+				subs = new HashSet<IDType>();
+				_entitySubscribers[sceneId] = subs;
+			} else subs.Clear();
+			if (incomingSubscribers != null) subs.AddRange(incomingSubscribers);
+			if (_pendingSubscriptions.TryGetValue(sceneId, out var pending)) {
+				subs.AddRange(pending);
+				_pendingSubscriptions.Remove(sceneId);
+			}
+			// 广播状态
+			if (subs.Count > 0 && enemies.TryGetValue(sceneId, out var ownedEntity) && ownedEntity != null) 
+				BroadcastInitialStateBatch(subs.ToList(), new List<NetworkedGameEntity> { ownedEntity });
+		} else _entitySubscribers.Remove(sceneId);
 	}
 
 	#endregion

@@ -53,7 +53,7 @@ public class NetworkedGameEntity : MonoBehaviour {
 
 	#region [网络更新与模块管理]
 
-	private const float TIMEOUT_DURATION = 2.0f; // 2 秒未收到任何网络包则超时
+	private const float TIMEOUT_DURATION = 3.0f; // 3 秒未收到任何网络包则超时
 	private float _lastDataRecvTime;
 	public bool IsNetworkControlled { get; private set; } = false;
 	private bool _lastUseGravity = false;
@@ -183,19 +183,12 @@ public class NetworkedGameEntity : MonoBehaviour {
 				RegisterFeature(new PhageSyncFeature(phage, this));
 				RegisterFeature(new SubTransformSyncFeature(phageSubTransform,this));
 				break;
-			// VentThing 特化处理子 Transform (手部)
-			case DEN_VentThing:
-				var handTransform = transform.Find("Hand_Root");
-				if (handTransform != null) RegisterFeature(new SubTransformSyncFeature(handTransform, this));
-				break;
 			// 藤壶 特化处理触手 (附着点、收回、抓人)
 			case DEN_Barnacle barnacle:
 				RegisterFeature(new BarnacleTongueSyncFeature(barnacle, this));
 				break;
+			// TEETH特化
 			case DEN_Teeth teeth:
-				// 修改索敌行为
-				foreach (var feature in _features) if (feature is TargetSyncFeature)
-					((TargetSyncFeature)feature).EnableLocalPlayerTargeting_Teeth();
 				// 注册teeth模块
 				RegisterFeature(new TeethSyncFeature(teeth, this));
 				// 从父对象扫描注册所有 Animator Feature
@@ -210,6 +203,11 @@ public class NetworkedGameEntity : MonoBehaviour {
 				Transform child = teeth.transform.parent.Find("GEO_Root");
 				if (child == null) return;
 				RegisterFeature(new SubTransformSyncFeature(child.transform, this));
+				break;
+			// VentThing 特化处理子 Transform (手部)
+			case DEN_VentThing:
+				var handTransform = transform.Find("Hand_Root");
+				if (handTransform != null) RegisterFeature(new SubTransformSyncFeature(handTransform, this));
 				break;
 		}
 	}
@@ -273,8 +271,6 @@ public class NetworkedGameEntity : MonoBehaviour {
 	/// 仅反序列化包内包含的变动模块
 	/// </summary>
 	public void ReadSyncState(DataReader reader) {
-		// 刷新数据接收时间
-		_lastDataRecvTime = Time.time;
 		// 客机端开启网络接管
 		if (!IsOwnedByMe && !IsNetworkControlled) SetNetworkControl(true);
 		// 反序列化包内包含的变动 Feature 模块
@@ -337,6 +333,15 @@ public class NetworkedGameEntity : MonoBehaviour {
 	#endregion
 
 	#region [AI 修改]
+
+	/// <summary>
+	/// 延长接管时间
+	/// </summary>
+	public void RefreshNetworkRecvTime() {
+		_lastDataRecvTime = Time.time;
+		if (!IsOwnedByMe && !IsNetworkControlled) 
+			SetNetworkControl(true);
+	}
 
 	/// <summary>
 	/// 设置/切换网络控制接管状态

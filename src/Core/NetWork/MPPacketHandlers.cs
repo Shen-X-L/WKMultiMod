@@ -22,20 +22,25 @@ namespace WKMPMod.NetWork;
 public class MPPacketHandlers {
 	/// <summary>
 	/// 主机/客户端接收PlayerDataUpdate: 处理玩家数据更新<br/>
-	/// 发送函数 <see cref="LocalPlayer.TrySendLocalPlayerData"/><br/>
+	/// 发送函数 <see cref="LocalPlayer.SendLocalPlayerData"/><br/>
 	/// </summary>
 	[MPPacketHandler(PacketType.PlayerDataUpdate)]
 	private static void HandlePlayerDataUpdate(IDType senderId, DataReader reader) {
-		// 如果是从转发给自己的,忽略
 		var playerData = reader.Read<PlayerData>();
 		var playerId = playerData.unmanagedData.playId;
 		if (playerId == MPSteamworks.UserSteamId) return;
 		RPManager.Instance.ProcessPlayerData(playerId, ref playerData);
-		// 获取自定义额外数据
-		if (reader.GetBool()) {
-			var extraPlayerData = reader.Read<Dictionary<string, string>>();
-			RPManager.Instance.ProcessExtraPlayerData(playerId, extraPlayerData);
-		}
+	}
+
+	/// <summary>
+	/// 主机/客户端接收PlayerExtraDataUpdate: 处理玩家额外数据更新<br/>
+	/// 发送函数 <see cref="LocalPlayer.SendExtraPlayerData"/><br/>
+	/// </summary>
+	[MPPacketHandler(PacketType.PlayerExtraDataUpdate)]
+	private static void HandleExtraPlayerDataUpdate(IDType senderId, DataReader reader) {
+		if (senderId == MPSteamworks.UserSteamId) return;
+		var extraPlayerData = reader.Read<Dictionary<string, string>>();
+		RPManager.Instance.ProcessExtraPlayerData(senderId, extraPlayerData);
 	}
 
 	/// <summary>

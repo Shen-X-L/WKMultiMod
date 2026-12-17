@@ -21,7 +21,7 @@ public class MPGameModeManager {
 		public string gamemodeName;         // 可能重名
 		public string gameModeObjectName;   // 可能重名
 		public List<string> activeTrinkets; // 包含饰品和绑定的名称列表
-		public List<string> activeSettings; // 包含铁人, 困难等设置的名称列表
+		public List<GamemodeSetting.GamemodeSettingSaveData> activeSettings; // 包含铁人, 困难等设置的名称列表
 		public bool needBindSync;           // 是否需要同步绑定数据(如果饰品名称不唯一或包含绑定数据则需要同步绑定数据)
 		public int? seed;
 
@@ -34,7 +34,15 @@ public class MPGameModeManager {
 			writer.Put(data.gamemodeName);
 			writer.Put(data.gameModeObjectName);
 			writer.Write<List<string>>(data.activeTrinkets);
-			writer.Write<List<string>>(data.activeSettings);
+			var settings = data.activeSettings;
+			int count = settings?.Count ?? 0;
+			writer.Put(count);
+			for (int i = 0; i < count; i++) {
+				var item = settings[i];
+				writer.Put(item?.id ?? "");
+				writer.Write<List<string>>(item?.data ?? new List<string>());
+				writer.Put(item?.state ?? false);
+			}
 			writer.Put(data.needBindSync);
 			writer.Put(data.seed);
 		}
@@ -44,10 +52,19 @@ public class MPGameModeManager {
 				gamemodeName = reader.GetString() ?? "",
 				gameModeObjectName = reader.GetString() ?? "",
 				activeTrinkets = reader.Read<List<string>>(),
-				activeSettings = reader.Read<List<string>>(),
-				needBindSync = reader.GetBool(),
-				seed = reader.GetNullable<int>()
 			};
+			int count = reader.Get<int>();
+			var settings = new List<GamemodeSetting.GamemodeSettingSaveData>(Math.Max(0, count));
+			for (int i = 0; i < count; i++) {
+				settings.Add(new GamemodeSetting.GamemodeSettingSaveData {
+					id = reader.GetString() ?? "",
+					data = reader.Read<List<string>>() ?? new List<string>(),
+					state = reader.GetBool()
+				});
+			}
+			data.activeSettings = settings;
+			data.needBindSync = reader.GetBool();
+			data.seed = reader.GetNullable<int>();
 			return data;
 		}
 	}

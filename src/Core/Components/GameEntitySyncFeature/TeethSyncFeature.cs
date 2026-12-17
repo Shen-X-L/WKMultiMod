@@ -64,6 +64,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 	private readonly NetworkedGameEntity _net;
 	private TeethState _state = TeethState.None;
 	private bool _killAnimationStarted;
+	private Coroutine _killAnimationRoutine;
 
 
 	#endregion
@@ -99,6 +100,7 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		_state = TeethState.None;
 		_killAnimationStarted = false;
 		_threatByPlayer.Clear();
+		StopKillAnimationRoutine();
 	}
 
 	public void OnDestroy() {
@@ -428,20 +430,32 @@ public class TeethSyncFeature : IInitialSyncFeature, ICustomSyncFeature, IFrameU
 		if (_net.OwnerId != senderId) return;
 		var player = ENT_Player.GetPlayer();
 		if (player == null || player.IsDead()) return;
-		MPMain.LogTest($"health: {player.health.ToString()}");
 		// 构建伤害
 		var info = Damageable.DamageInfo.CreateDamageInfo(damage, "teeth");
 		bool isKill = player.Damage(info);
 		// 击杀判定
-		MPMain.LogTest($"health: {player.health.ToString()} kill: {isKill}");
 		if (isKill) {
 			SendKillTriggered();
-			if (_teeth.GetState("chase") is AIC_Teeth_Chase chase && !_killAnimationStarted) {
-				_killAnimationStarted = true;
-				MPMain.LogTest("PlayerAnimation");
-				_teeth.StartCoroutine(_killPlayerAnimation(chase)); 
-			}
+			if (_killAnimationRoutine == null && _teeth.GetState("chase") is AIC_Teeth_Chase chase) 
+				_killAnimationRoutine = _teeth.StartCoroutine(RunKillPlayerAnimation(chase));
 		}
+	}
+
+	private IEnumerator RunKillPlayerAnimation(AIC_Teeth_Chase chase) {
+		try {
+			IEnumerator inner = _killPlayerAnimation?.Invoke(chase);
+			if (inner != null) {
+				while (inner.MoveNext())  yield return inner.Current;
+			}
+		} finally {
+			_killAnimationRoutine = null;
+		}
+	}
+
+	private void StopKillAnimationRoutine() {
+		if (_killAnimationRoutine != null && _teeth != null) 
+			_teeth.StopCoroutine(_killAnimationRoutine);
+		_killAnimationRoutine = null;
 	}
 
 	/// <summary>
