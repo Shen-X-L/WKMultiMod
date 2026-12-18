@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Reflection;
 using TMPro;
+using Unity.Transforms;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -19,15 +20,15 @@ namespace WKMPMod.UI;
 public class UI_Manager : MonoSingleton<UI_Manager> {
 	/// <summary>
 	/// UI层级
-	/// _lobbyPaneContainer
-	/// ├-_screenTabs
-	/// │ └─_screenTabButtons
+	/// _lobbyPaneContainer		(Play Pane)
+	/// ├-_screenTabs			(Tabs)
+	/// │ └─_screenTabButtons	(Tab Buttons)
 	/// │   ├-LB
 	/// │   ├-_newTabButton
 	/// │   ├-_tabButtonTemplate
 	/// │   └-RB
-	/// └-_screenTabObjects
-	///   ├-_mpLobbyPane
+	/// └-_screenTabObjects		(Tab Object)
+	///   ├-_mpLobbyPane		()
 	///   └─_lobbyPaneTemplate
 	/// </summary>
 	/// 
@@ -69,6 +70,7 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 	GameObject? _mpScreen;
 	// Play屏幕
 	GameObject? _lobbyPaneContainer;
+	UI_PlayPane? _playPane;
 
 	// 标签页选项总容器
 	GameObject? _screenTabs;
@@ -84,13 +86,12 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 	GameObject? _mpLobbyPane;
 	GameObject? _lobbyPaneTemplate;
 
-	// 模式变体容器
-	GameObject? _mutators;
-
 	// Loading界面模版
 	GameObject? loadingTemplate;
 	// 新Loading界面
 	GameObject? newloading;
+
+	GameObject? facility;
 
 	#endregion
 
@@ -120,38 +121,31 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 	}
 
 	private void HandleSceneInit(Scene scene) {
-		switch (scene.name) {
-			case "Main-Menu": {
-				try {
-					// 每次进入主菜单, 彻底清理旧对象, 防止重复创建
-					if (_mpButton != null) Destroy(_mpButton);
-					if (_mpScreen != null) Destroy(_mpScreen);
-					// 获取根节点引用
-					if (!CacheRoots()) return;
-					// 初始化主菜单按钮
-					CreateMenuButton();
-					// 初始化联机屏幕
-					CreateLobbyScreen();
-					MPMain.LogDebug("C");
-					// 连接按钮与屏幕
-					Initialize();
-					MPMain.LogDebug("D");
-				} catch (Exception ex) {
-					// 捕获所有未预期的崩溃, 并记录日志
-					MPMain.LogError(Localization.GetLog("UI_Manager.CreateMenuUIFailed", ex.Message));
-				}
-				try {
-					// 初始化等待按钮
-					CreateLoadingScreen();
-				} catch (Exception ex) {
-					// 捕获所有未预期的崩溃, 并记录日志
-					MPMain.LogError(Localization.GetLog("UI_Manager.CreateMenuUIFailed", ex.Message));
-				}
-				MPMain.LogInfo(Localization.GetLog("UI_Manager.MultiplayerLobbyUIBuildComplete"));
-				break;
+		if (scene.name == "Main-Menu") {
+			try {
+				// 每次进入主菜单, 彻底清理旧对象, 防止重复创建
+				if (_mpButton != null) Destroy(_mpButton);
+				if (_mpScreen != null) Destroy(_mpScreen);
+				// 获取根节点引用
+				if (!CacheRoots()) return;
+				// 初始化主菜单按钮
+				CreateMenuButton();
+				// 初始化联机屏幕
+				CreateLobbyScreen();
+				// 连接按钮与屏幕
+				Initialize();
+			} catch (Exception ex) {
+				// 捕获所有未预期的崩溃, 并记录日志
+				MPMain.LogError(Localization.GetLog("UI_Manager.CreateMenuUIFailed", ex.Message));
 			}
-			default:
-				break;
+			try {
+				// 初始化等待按钮
+				CreateLoadingScreen();
+			} catch (Exception ex) {
+				// 捕获所有未预期的崩溃, 并记录日志
+				MPMain.LogError(Localization.GetLog("UI_Manager.CreateMenuUIFailed", ex.Message));
+			}
+			MPMain.LogInfo(Localization.GetLog("UI_Manager.MultiplayerLobbyUIBuildComplete"));
 		}
 	}
 
@@ -191,7 +185,7 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 		// 修改层级
 		_mpButton.transform.SetSiblingIndex(2);
 		// 修改文字
-		_mpButton.transform.Find("Text (TMP)").GetComponent<TextMeshProUGUI>()?.text 
+		_mpButton.transform.Find("Text (TMP)").GetComponent<TextMeshProUGUI>()?.text
 			= Localization.Get("UI_Manager.Main Menu Multi Play");
 	}
 
@@ -209,6 +203,8 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 		// 细节处理与事件绑定
 		SetupMutators();
 		BindTabEvents();
+		// 删除组件 防止重复该对象的Unity生命周期函数被调用? (不知道为什么关闭激活不行 删除是可行的?)
+		Destroy(_playPane);
 	}
 
 	// 准备和克隆UI容器, 返回是否成功
@@ -228,90 +224,58 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 		_lobbyPaneContainer = _mpScreen.transform.Find(PLAY_PANE_PATH)?.gameObject;
 		if (_lobbyPaneContainer == null) return Error(Localization.GetLog("UI_Manager.LobbyPaneContainerPathError"));
 		_lobbyPaneContainer.name = "Lobby Pane";
+		// 获取组件引用
+		_playPane = _lobbyPaneContainer.GetComponent<UI_PlayPane>();
+		_playPane.enabled = false;
+		if (_playPane == null) return Error("UI_PlayPane 组件不存在 无法构建UI");
 		// 清理不需要的元素
 		Destroy(_mpScreen.transform.Find("GamemodeScreen")?.gameObject);
-		Destroy(_lobbyPaneContainer.transform.Find("Facility Button")?.gameObject);
-		Destroy(_lobbyPaneContainer.transform.Find("Play Scroll View")?.gameObject);
-		Destroy(_lobbyPaneContainer.transform.Find("Tab Selection")?.gameObject);
+		// TODO: 复用这个按钮 换成新刷新+Discord链接按钮
+		facility = _lobbyPaneContainer.transform.Find("Facility Button")?.gameObject;
 		// 修复UI_LerpOpen组件可能存在的目标位置和缩放问题,防止界面打开动画异常
 		FixLerpComponent(_lobbyPaneContainer);
-		// 缓存模式变体容器
-		_mutators = _lobbyPaneContainer.transform.Find("Mutators")?.gameObject;
-		if (_mutators == null) return Error(Localization.GetLog("UI_Manager.MutatorsContainerPathError"));
 		return true;
 	}
 
 	// 设置标签页按钮, 返回是否成功
 	private bool SetupTabButtons() {
-		_screenTabs = _lobbyPaneContainer!.transform.Find("Tabs")?.gameObject;
-		_screenTabButtons = _screenTabs?.transform.Find("Tab Buttons")?.gameObject;
-
-		if (_screenTabButtons == null) return Error(Localization.GetLog("UI_Manager.TabButtonContainerNotFound"));
-
-		_tabButtonTemplate = _screenTabButtons.transform.Find("ModeButton_Custom")?.gameObject;
-		if (_tabButtonTemplate == null) return Error(Localization.GetLog("UI_Manager.TabButtonTemplateNotFound"));
-
-		// 配置模板
-		_tabButtonTemplate.name = "ModeButton_Template";
-		_tabButtonTemplate.transform.Find("Text (TMP)")
-			?.gameObject.GetComponent<TextMeshProUGUI>()
-			?.text = "TEMPLATE";
-
+		_playPane = _lobbyPaneContainer?.GetComponent<UI_PlayPane>();
+		if (_playPane == null) return Error("UI_PlayPane 组件不存在 无法构建UI");
+		// 定位标签页
+		_screenTabs = _playPane.tabGroup.gameObject;
+		_screenTabButtons = _playPane.tabButtonRoot.gameObject;
+		// 定位模板
+		_tabButtonTemplate = _playPane.tabButtonAsset;
+		if (_screenTabs == null || _screenTabButtons == null || _tabButtonTemplate == null)
+			return Error($"Tab组件引用缺失 _screenTabs: {_screenTabs != null} " +
+			$"_screenTabButtons: {_screenTabButtons != null} _tabButtonTemplate: {_tabButtonTemplate != null}");
 		// 创建新按钮
 		_newTabButton = Instantiate(_tabButtonTemplate, _screenTabButtons.transform);
 		_newTabButton.name = "ModeButton_Lobby";
 		_newTabButton.transform.Find("Text (TMP)")
 			?.gameObject.GetComponent<TextMeshProUGUI>()
 			?.text = Localization.Get("UI_Manager.LOBBY");
-
-		_tabButtonTemplate.transform.SetSiblingIndex(1);
-		_newTabButton.transform.SetSiblingIndex(2);
+		// 设置排序
+		_newTabButton.transform.SetSiblingIndex(1);
 		_newTabButton.SetActive(true);
-
-		// 清理其他按钮
-		// 跳过0号 1号 2号 -1号 0号是LB图标 1号是标签页按钮 2号是测试模板按钮 -1号是RB图标
-		for (int i = _screenTabButtons.transform.childCount - 2; i > 2; i--) {
-			//_screenTabButtons.transform.GetChild(i).gameObject.SetActive(false);
-			Destroy(_screenTabButtons.transform.GetChild(i).gameObject);
-		}
-
 		return true;
 	}
 
 	// 设置标签页内容, 返回是否成功
 	private bool SetupTabContents() {
-		// 缓存标签页内容容器
-		_screenTabObjects = _lobbyPaneContainer!.transform.Find("Tab Objects")?.gameObject;
-		if (_screenTabObjects == null) return Error(Localization.GetLog("UI_Manager.TabContentContainerNotFound"));
-
-		// 缓存内容模板
-		_lobbyPaneTemplate = _screenTabObjects.transform.Find("Play Pane - Scroll View Tab - Challenge")?.gameObject;
-		if (_lobbyPaneTemplate == null) return Error(Localization.GetLog("UI_Manager.ContentTemplateNotFound"));
-
-		// 重命名模板并修改顺序
-		_lobbyPaneTemplate.name = "Lobby Pane - Scroll View Tab - Template";
-		_lobbyPaneTemplate.transform.SetSiblingIndex(0);
-
-		// 清理其他标签页
-		for (int i = _screenTabObjects.transform.childCount - 1; i > 0; i--) {
-			// 不能销毁,父类动画组件会持有 空组件对象
-			_screenTabObjects.transform.GetChild(i).gameObject.SetActive(false);
-			//Destroy(_screenTabObjects.transform.GetChild(i).gameObject);
-		}
-
+		if (_playPane == null) return Error("UI_PlayPane 组件不存在 无法构建UI");
+		// 缓存标签页内容容器 内容模板
+		_screenTabObjects = _playPane.tabContentRoot.gameObject;
+		_lobbyPaneTemplate = _playPane.scrollTabContentTemplate.gameObject;
+		if (_screenTabObjects == null || _lobbyPaneTemplate == null)
+			return Error($"Tab组件引用缺失 _screenTabObjects: {_screenTabObjects != null} _lobbyPaneTemplate: {_lobbyPaneTemplate != null}");
 		// 创建多人大厅面板
 		_mpLobbyPane = Instantiate(_lobbyPaneTemplate, _screenTabObjects.transform);
 		_mpLobbyPane.name = "Lobby Pane - Scroll View Tab - Lobby";
-
 		// 清理面板内部
 		Transform? content = _mpLobbyPane.transform.Find("Viewport/Content");
-		if (content != null) {
-			foreach (Transform child in content) {
-				//child.gameObject.SetActive(false);
-				Destroy(child.gameObject);
-			}
-		}
-
+		if (content != null) foreach (Transform child in content)
+			Destroy(child.gameObject);
 		// 添加大厅列表组件
 		_mpLobbyPane.AddComponent<UI_LobbyListPane>();
 		return true;
@@ -319,76 +283,70 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 
 	// 配置模式变体标签页
 	private bool SetupMutators() {
-		if (_mutators == null) return Error(Localization.GetLog("UI_Manager.MutatorsContainerNotFound"));
-		// 强制启动变体标签页
-		_mutators.SetActive(true);
-
-		#region[刷新按钮]
-
-		// 克隆一个选项按钮作为刷新按钮
-		GameObject refresh = Instantiate(_mutators.transform.Find("Options"), _mutators.transform).gameObject;
-		refresh.name = "Refresh";
-
-		var refreshFitter = refresh.GetComponent<ContentSizeFitter>() ?? refresh.AddComponent<ContentSizeFitter>();
-		refreshFitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-		// 修改标签页文字和字体
-		var refreshText = refresh.GetComponent<TextMeshProUGUI>() ?? refresh.AddComponent<TextMeshProUGUI>();
-		refreshText.enableWordWrapping = false;
-		refreshText.overflowMode = TextOverflowModes.Overflow;
-		refreshText.font = _mutators.transform.Find("Ironman Toggle/Background/Label (1)")?.GetComponent<TextMeshProUGUI>()?.font;
-		refreshText.text = Localization.Get("UI_Manager.Refresh");
-		refreshText.fontSize = 24;
-
-		// 添加点击事件
-		var refreshButton = refresh.AddComponent<Button>();
-		refreshButton.onClick.AddListener(() => {
-			// 触发大厅列表刷新事件
+		if (facility == null) return false;
+		// 1. 清除除白名单外的组件
+		// 保留 RectTransform / CanvasRenderer / Button / Image / UT_ButtonAudio / UI_PressButtonOnInput / UI_SelectEventTrigger
+		var keepTypes = new HashSet<Type> {
+			typeof(RectTransform),
+			typeof(CanvasRenderer),
+			typeof(Button),
+			typeof(Image),
+			typeof(UT_ButtonAudio),
+			typeof(UI_PressButtonOnInput),
+			typeof(UI_SelectEventTrigger)
+		};
+		foreach (Component comp in facility.GetComponents<Component>()) {
+			if (comp == null) continue;
+			if (!keepTypes.Contains(comp.GetType())) {
+				Destroy(comp);
+			}
+		}
+		// 2. 重设点击事件
+		Button button = facility.GetComponent<Button>() ?? facility.AddComponent<Button>();
+		button.onClick.RemoveAllListeners();
+		button.onClick.AddListener(() => {
 			/// <see cref="UI_LobbyListPane.Awake">
 			EventBusGame.NotifyRefreshLobbyList();
 		});
+		// 3. 清除子对象 Roaches Icon
+		Transform? roaches = facility.transform.Find("Roaches");
+		if (roaches != null) Destroy(roaches.gameObject);
+		Transform? icon = facility.transform.Find("Icon");
+		if (icon != null) Destroy(icon.gameObject);
+		// 4. 修改 Title (TextMeshProUGUI) 文字
+		Transform? titleTransform = facility.transform.Find("Title")
+			?? facility.transform.Find("Text (TMP)");
+		var titleText = titleTransform?.GetComponent<TextMeshProUGUI>()
+			?? facility.GetComponentInChildren<TextMeshProUGUI>(true);
+		if (titleText != null) titleText.text = Localization.Get("UI_Manager.Refresh");
 
-		#endregion
+		return true;
 
 		#region[Discord链接]
 
-		// 克隆一个选项按钮作为Discord链接
-		GameObject discord = Instantiate(_mutators.transform.Find("Options"), _mutators.transform).gameObject;
-		discord.name = "Discord";
+		//// 克隆一个选项按钮作为Discord链接
+		//GameObject discord = Instantiate(_mutators.transform.Find("Options"), _mutators.transform).gameObject;
+		//discord.name = "Discord";
 
-		var discordFitter = discord.GetComponent<ContentSizeFitter>() ?? discord.AddComponent<ContentSizeFitter>();
-		discordFitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+		//var discordFitter = discord.GetComponent<ContentSizeFitter>() ?? discord.AddComponent<ContentSizeFitter>();
+		//discordFitter.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
 
-		// 修改文字和字体
-		var discordText = discord.GetComponent<TextMeshProUGUI>() ?? discord.AddComponent<TextMeshProUGUI>();
-		discordText.enableWordWrapping = false;
-		discordText.overflowMode = TextOverflowModes.Overflow;
-		discordText.font = _mutators.transform.Find("Ironman Toggle/Background/Label (1)")?.GetComponent<TextMeshProUGUI>()?.font;
-		discordText.text = "MPMod Discord";
-		discordText.fontSize = 24;
+		//// 修改文字和字体
+		//var discordText = discord.GetComponent<TextMeshProUGUI>() ?? discord.AddComponent<TextMeshProUGUI>();
+		//discordText.enableWordWrapping = false;
+		//discordText.overflowMode = TextOverflowModes.Overflow;
+		//discordText.font = _mutators.transform.Find("Ironman Toggle/Background/Label (1)")?.GetComponent<TextMeshProUGUI>()?.font;
+		//discordText.text = "MPMod Discord";
+		//discordText.fontSize = 24;
 
-		// 添加点击事件
-		var discordButton = discord.AddComponent<Button>();
-		discordButton.onClick.AddListener(() => {
-			// 打开Discord链接
-			Application.OpenURL("https://discord.gg/DVr4h6Gc9w");
-		});
+		//// 添加点击事件
+		//var discordButton = discord.AddComponent<Button>();
+		//discordButton.onClick.AddListener(() => {
+		//	// 打开Discord链接
+		//	Application.OpenURL("https://discord.gg/DVr4h6Gc9w");
+		//});
 
 		#endregion
-
-		// 调整层级 0号是标题 1号放刷新按钮 2号放Discord按钮 其他的隐藏
-		refresh.transform.SetSiblingIndex(1);
-		discord.transform.SetSiblingIndex(2);
-		for (int i = 3; i < _mutators.transform.childCount; i++) {
-			//_mutators.transform.GetChild(i).gameObject.SetActive(false);
-			Destroy(_mutators.transform.GetChild(i).gameObject);
-		}
-
-		if (_mutators.transform is RectTransform containerRect) {
-			LayoutRebuilder.ForceRebuildLayoutImmediate(containerRect);
-		}
-
-		return true;
 	}
 
 	// 绑定标签页事件
@@ -405,13 +363,6 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 				tabObject = _mpLobbyPane,
 				buttonText = _newTabButton.transform.Find("Text (TMP)").GetComponent<TextMeshProUGUI>()
 			},
-			new UI_TabGroup.Tab {
-				name = "template",
-				button = _tabButtonTemplate!.GetComponent<UnityEngine.UI.Button>(),
-				tabObject = _lobbyPaneTemplate!,
-				buttonText = _tabButtonTemplate.transform.Find("Text (TMP)").GetComponent<TextMeshProUGUI>(),
-				onlyDev = true
-			}
 		};
 	}
 
@@ -493,6 +444,15 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 		MPMain.LogError(msg);
 		return false;
 	}
+
+	private void LogChildrenNames(Transform? parent) {
+		if (parent == null) {
+			MPMain.LogDebug("parent is null");
+			return;
+		}
+		for (int i = 0; i < parent.childCount; i++)
+			MPMain.LogDebug($"[{i}] {parent.name}: {parent.GetChild(i).name}");
+	}
 	#endregion
 
 	#region[API函数]
@@ -559,21 +519,16 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 		if (crosshairGo == null) return;
 		// 获取精灵图
 		Sprite iconSprite;
-
 		if (state == ENT_Player.InteractType.grab)
 			iconSprite = MPAssetManager.grubSprite;
 		else if (state == ENT_Player.InteractType.hanging)
 			iconSprite = MPAssetManager.hangSprite;
-		else
-			return;
+		else return;
 		// 首次创建
 		if (_stateImage == null) {
 			var go = new GameObject("WKMP_State");
-
 			go.transform.SetParent(crosshairGo.transform, false);
-
 			_stateImage = go.AddComponent<Image>();
-
 			var rect = go.GetComponent<RectTransform>();
 			rect.sizeDelta = new Vector2(32, 32);
 			rect.anchoredPosition = new Vector2(0, -20);
@@ -583,15 +538,12 @@ public class UI_Manager : MonoSingleton<UI_Manager> {
 			StopCoroutine(_fadeRoutine);
 			_fadeRoutine = null;
 		}
-
 		// 切换精灵图
 		_stateImage.sprite = iconSprite;
-		
 		// 设置透明度
 		var color = _stateImage.color;
 		color.a = 1f;
 		_stateImage.color = color;
-
 		// 启用组件
 		_stateImage.enabled = true;
 		// 启动协程

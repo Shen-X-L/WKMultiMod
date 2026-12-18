@@ -110,9 +110,9 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	public void ResetState() {
 		// 如果是场景切换 删除场景缓存物品记录
 		_sceneItems.Clear();
-		// 目前重启也会导致之前物品消失 
-		// 注释后 重启后物品消失不同步
-		_sceneTombstones.Clear();
+		// 重启后物品消失不同步
+		// 注释后 重启也会导致之前物品消失
+		//_sceneTombstones.Clear();
 	}
 
 	/// <summary>
@@ -135,11 +135,9 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		// 由p2p创建的物品
 		if (itemObject.TryGetComponent<NetworkedItem>(out var tempIdentity)
 			&& tempIdentity.itemCreateType != ItemType.SceneItem) return;
-
 		// 生成场景序列Hash
 		ulong networkHashId = GetSceneNetworkId(itemObject);
 		if (networkHashId == 0) return;
-
 		// 该场景物品在客机加载前就已经被别人拾取/销毁了
 		if (_sceneTombstones.Contains(networkHashId)) {
 			// 销毁对象并删除记录
@@ -154,7 +152,6 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		identity.networkId = networkHashId;
 		identity.ownerId = default;
 		identity.itemCreateType = ItemType.SceneItem;
-
 		// 缓存到 O(1) 检索字典
 		_sceneItems[networkHashId] = itemObject;
 	}
@@ -167,6 +164,8 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		// 遗忘物品网络ID
 		_sceneItems.Remove(identity.networkId);
 		BroadcastSceneRemove(identity);
+		// 执行本地销毁与遗忘
+		ProcessSceneItemRemoval(identity.networkId);
 		// 重置网络ID
 		identity.networkId = 0;
 	}
@@ -215,16 +214,16 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleSceneRemove"/>
 	/// </summary>
 	private void BroadcastSceneRemove(NetworkedItem identity) {
+		MPMain.LogTest("BroadcastSceneRemove");
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.SceneItemSync);
 		writer.Put((byte)SceneItemSyncAction.Remove);
 		writer.Put(identity.networkId);
-
 		// 仅广播给物品同步队伍的玩家 和 主机必须的一份
 		var playerIds = RPManager.Instance.GetPlayersMatchingRule(RuleType.SyncSceneItem, true);
+		MPMain.LogTest(string.Join(", ", playerIds));
 		foreach (var targetId in playerIds)
 			if (targetId != MPSteamworks.Instance.HostSteamId)
 				MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Reliable);
-
 		// 通知主机进行删除记录
 		if (!MPSteamworks.IsHost) MPSteamworks.Instance.SendToHost(writer, SendType.Reliable);
 		else {
@@ -334,7 +333,6 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 			// 不在相同队伍 不执行遗忘
 			if (!RPManager.Instance.GetPlayerRuleValue(senderId, RuleType.SyncSceneItem)) return;
 		}
-
 		// 执行本地销毁与遗忘
 		ProcessSceneItemRemoval(networkId);
 	}
@@ -452,10 +450,8 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// </summary>
 	private void ProcessSceneItemRemoval(ulong networkId) {
 		if (networkId == 0) return;
-
 		// 写入本地墓碑记录 (HashSet.Add 返回 false 说明早已记录过)
 		_sceneTombstones.Add(networkId);
-
 		// 若场景中已有该实体, 进行销毁并移除缓存
 		if (_sceneItems.TryGetValue(networkId, out var itemObject)) {
 			MPMain.LogInfo($"[MP ItemSync] Suppressing deleted scene item: {networkId}");
@@ -1497,7 +1493,7 @@ public static class ItemSyncBridge {
 	public static void OnLocalPickup(Item_Object itemObject) {
 		if (itemObject == null || !MPCore.IsReady || !itemObject.TryGetComponent<NetworkedItem>(out var identity)) return;
 
-		MPMain.LogInfo($"[MP ItemSync] LocalPickup: {itemObject.name}, ID={identity.networkId}, Owner={identity.ownerId}");
+		MPMain.LogDebug($"LocalPickup: {itemObject.name}, ID: {identity.networkId}, Owner: {identity.ownerId} Type: {identity.itemCreateType}");
 
 		if (identity.itemCreateType == ItemType.SceneItem) {
 			// 场景物品被拾取
@@ -1513,7 +1509,6 @@ public static class ItemSyncBridge {
 	/// </summary>
 	public static void OnLocalDrop(Item item) {
 		if (item == null || !MPCore.CanSync) return;
-
 		// 任何物品丢弃到世界中, 一律作为 DroppedItem 进行广播
 		DroppedItemModule.Instance.NotifyLocalDrop(item);
 	}

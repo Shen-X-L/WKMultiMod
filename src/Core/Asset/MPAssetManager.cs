@@ -101,17 +101,13 @@ public class MPAssetManager : Singleton<MPAssetManager> {
 			// 生成纹理
 			Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
 			texture.name = $"{filename}_Texture";
-
 			texture.LoadImage(imageData);
-
 			texture.filterMode = FilterMode.Point;// 过滤模式 线性临近
 			texture.wrapMode = TextureWrapMode.Clamp;// UV 超出时拉伸边缘像素
-
 			// 生成精灵图
 			Sprite sprite = Sprite.Create(texture,new Rect(0, 0, texture.width, texture.height),
 				new Vector2(0.5f, 0.5f), 16f);
 			sprite.name = filename;
-
 			// 持久化
 			if (makePersistent) {
 				GameObject.DontDestroyOnLoad(sprite);

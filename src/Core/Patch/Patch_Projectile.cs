@@ -130,7 +130,7 @@ public static class Patch_Projectile {
 			new[] { typeof(Projectile), typeof(Item) }
 		);
 
-		// 在 set_rotation 之后注入：
+		// 在 set_rotation 之后注入: 
 		// OnCloneDropObjectPlaced(this, clone.GetDropObject(true))
 		codes.InsertRange(setRotIndex + 1, new[] {
 			new CodeInstruction(OpCodes.Ldarg_0),

@@ -244,15 +244,10 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 添加玩家正在抓握的 攀爬物 到 抓握列表
 	/// </summary>
 	public void OnLocalHandholdGrabbed(NetworkedClimable identity) {
-		if (identity == null) return;
-
-		// 本地物品靠其他操作管理生命周期
-		if (_localHandhold.ContainsKey(identity.NetworkId)) return;
-
-		// 查重: 若已存在则不重复添加
+		if (identity == null || _localHandhold.ContainsKey(identity.NetworkId)) return;
+		// 若已存在则不重复添加
 		for (int i = 0; i < _holdingList.Count; i++)
 			if (_holdingList[i].Identity == identity) return;
-
 		_holdingList.Add((identity, Time.time));
 	}
 
@@ -260,11 +255,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 拔出并请求所有者松动
 	/// </summary>
 	public void OnLocalHandholdReleased(NetworkedClimable identity) {
-		if (identity == null) return;
-
-		// 本地物品靠其他操作管理生命周期
-		if (_localHandhold.ContainsKey(identity.NetworkId)) return;
-
+		if (identity == null || _localHandhold.ContainsKey(identity.NetworkId)) return;
 		for (int i = _holdingList.Count - 1; i >= 0; i--) {
 			if (_holdingList[i].Identity == identity) {
 				// 当最后一只手放开时, 结算并发送最后的时间差, 然后移除
@@ -340,8 +331,8 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		}
 	}
 
-	public bool RegisterExistingObject(GameObject root, NetworkObjectId networkId, bool isRemote,bool broadcast) {
-		if (!MPCore.IsReady || !IsEnabled || ApplyingRemoteState|| root == null) return false;
+	public bool RegisterExistingObject(GameObject root, NetworkObjectId networkId, bool isRemote, bool broadcast) {
+		if (!MPCore.IsReady || !IsEnabled || ApplyingRemoteState || root == null) return false;
 		var handhold = root.GetComponent<CL_Handhold>() ?? root.GetComponentInChildren<CL_Handhold>(true);
 		if (handhold == null) return false;
 		// 添加组件
@@ -361,6 +352,17 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		// Grapple 转换由 GrappleLatched 事件负责通知远端
 		if (!isRemote && broadcast) BroadcastCreate(existing);
 		return true;
+	}
+
+	/// <summary>
+	/// NetworkedClimable.OnDestroy 的回调入口
+	/// 只有仍登记在本地对象表中的本地所有者对象才会广播, 远程副本销毁不会产生回声广播
+	/// </summary>
+	public void OnNetworkedClimableDestroyed(NetworkedClimable identity) {
+		// OnDestroy 阶段避免使用 UnityEngine.Object 的重载 null 判断
+		if (ReferenceEquals(identity, null) || ApplyingRemoteState) return;
+		var networkId = identity.NetworkId;
+		BroadcastRemove(networkId);
 	}
 
 	#endregion
@@ -704,14 +706,19 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleRemove"/>
 	/// </summary>
 	public void BroadcastRemove(NetworkObjectId networkId) {
+		// 先清理本地记录, 避免重复销毁回调或后续 Chunk 补发重新生成该对象
+		_localHandhold.Remove(networkId);
+		_globalPersistentTable.Remove(networkId);
+		_remoteHandhold.Remove(networkId);
+		// 地图切换, 断开连接或应用远程状态时只清理本地记录, 不发送网络包
+		if (!MPCore.CanSync || !IsEnabled || ApplyingRemoteState) return;
+
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.ClimbableSync);
 		writer.Put((byte)PitonSyncAction.Remove);
 		writer.Put(networkId.OwnerId);
 		writer.Put(networkId.InstanceId);
 
 		MPSteamworks.Instance.Broadcast(writer, SendType.Reliable);
-
-		_localHandhold.Remove(networkId);
 	}
 
 	/// <summary>
@@ -857,7 +864,26 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		IDType ownerId = reader.GetIDType();
 		int instanceId = reader.GetInt();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
-		if (_remoteHandhold.TryGetValue(networkId, out var identity)) _remoteHandhold.Remove(networkId);
+		// 先移除映射,再销毁远程副本,其 OnDestroy 会因 IsOwnedByMe == false 而跳过广播.
+		NetworkedClimable identity = null;
+		if (_remoteHandhold.TryGetValue(networkId, out identity)) _remoteHandhold.Remove(networkId);
+		if (_localHandhold.TryGetValue(networkId, out identity)) _localHandhold.Remove(networkId);
+
+		ApplyingRemoteState = true;
+		try {
+			if (identity != null && identity.gameObject != null) {
+				// 对象可能仍被玩家抓握, 销毁前先释放所有手部引用
+				if (identity.Handhold != null) {
+					var hands = _handsField(identity.Handhold);
+					while (hands?.Count > 0) hands[0].DropHand();
+				}
+				Object.Destroy(identity.gameObject);
+			}
+		} finally {
+			ApplyingRemoteState = false;
+		}
+
+		_globalPersistentTable.Remove(networkId);
 	}
 
 	/// <summary>

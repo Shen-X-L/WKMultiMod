@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Reflection.Emit;
 using UnityEngine;
+using WKMPMod.Components;
 using WKMPMod.Core;
 using WKMPMod.Util;
 using WKMPMod.World;
@@ -163,5 +164,32 @@ public class Patch_CL_Handhold_PitonSync {
 		});
 
 		return codes;
+	}
+}
+
+[HarmonyPatch(typeof(HandholdModule_GrantItemOnRelease), nameof(HandholdModule_GrantItemOnRelease.GiveItem))]
+public static class Patch_HandholdModule_GrantItemOnRelease_GiveItem {
+	private static readonly AccessTools.FieldRef<HandholdModule_GrantItemOnRelease, bool> _hasDestroyed =
+		AccessTools.FieldRefAccess<HandholdModule_GrantItemOnRelease, bool>("hasDestroyed");
+
+	private static readonly AccessTools.FieldRef<HandholdModule, CL_Handhold> _handhold =
+		AccessTools.FieldRefAccess<HandholdModule, CL_Handhold>("handhold");
+
+	static void Prefix(HandholdModule_GrantItemOnRelease __instance, ref bool __state) {
+		__state = _hasDestroyed(__instance);
+	}
+
+	static void Postfix(HandholdModule_GrantItemOnRelease __instance, bool __state) {
+		bool nowDestroyed = _hasDestroyed(__instance);
+		if (!__state && nowDestroyed && __instance.destroyOnRelease) {
+			var handhold = _handhold(__instance);
+			// 移除信号
+			if (handhold != null) NotifyHandholdDestroyedByGrantItem(handhold);
+		}
+	}
+
+	private static void NotifyHandholdDestroyedByGrantItem(CL_Handhold handhold) {
+		if (!handhold.TryGetComponent<NetworkedClimable>(out var networked)) return;
+		ClimbableSyncModule.Instance.OnNetworkedClimableDestroyed(networked);
 	}
 }

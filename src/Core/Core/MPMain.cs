@@ -15,7 +15,7 @@ public class MPMain : BaseUnityPlugin {
 
 	public const string PLUGIN_GUID = "shenxl.MultiPlayerMod";
 	public const string PLUGIN_NAME = "MultiPlayer Mod";
-	public const string PLUGIN_VERSION = "1.8.8.2";
+	public const string PLUGIN_VERSION = "1.8.9.0";
 	//Assembly.GetExecutingAssembly().Location -> BepInEx\plugins\MultiPlayer\WKMultiPlayerMod.dll
 	//Path.GetDirectoryName -> BepInEx\plugins\MultiPlayer
 	public static string path = Path.GetDirectoryName(typeof(MPMain).Assembly.Location) ?? string.Empty;
@@ -71,7 +71,7 @@ public class MPMain : BaseUnityPlugin {
 	}
 
 	private void OnSceneLoaded(Scene scene, LoadSceneMode mode) {
-		if(scene.name!= "Intro") _ = MPCore.Instance;
+		if (scene.name != "Intro") _ = MPCore.Instance;
 	}
 
 	private void OnDestroy() {
@@ -104,7 +104,12 @@ public class MPMain : BaseUnityPlugin {
 		Logger.LogDebug($"[MP {className}.{member} {number}] {log}");
 	}
 
-	public static void LogTest(string log = "") {
-		Logger.LogWarning("[MP Test] " + log);
+	public static void LogTest(string log = "",
+		[CallerMemberName] string member = "",
+		[CallerLineNumber] int number = 0,
+		[CallerFilePath] string filePath = "") {
+		// 从文件路径中提取出类名(即不带后缀的文件名, 通常约定文件名与类名一致)
+		string className = Path.GetFileNameWithoutExtension(filePath);
+		Logger.LogDebug($"[MP Test{className}.{member} {number}] {log}");
 	}
 }

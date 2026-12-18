@@ -1,9 +1,5 @@
 DEN_Teeth隐藏disableAI
 
-UI对象层级大改, UI_Manager._mutators不可用, 需要重新定向, 刷新和discord链接也不知道放哪里好, 游戏模式数据也需要修改
-
-神秘的模型偏移?上升电梯让CL_Prop类型跟随电梯运动,哪个组件做的?
-
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation
 ENV_BearTrap

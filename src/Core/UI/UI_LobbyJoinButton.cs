@@ -99,30 +99,23 @@ public class UI_LobbyJoinButton : MonoBehaviour, IPointerEnterHandler, IPointerE
 	/// </summary>
 	private IEnumerator TrackAndLoadOwnerInfoCoroutine() {
 		if (this == null) yield break;
-
 		// 获取 Owner 数据
 		var owner = lobby.Owner;
 		if (owner.Id == 0 && ulong.TryParse(lobby.GetData(MPKeys.OWNER_NAME), out var ownerId)) {
 			owner = new Friend(ownerId);
 		}
-
 		hostName?.richText = false;
 		hostName?.text = string.IsNullOrEmpty(owner.Name) ? "Loading Name..." : owner.Name;
-
 		// 异步加载头像
 		// 由于 GetMediumAvatarAsync 返回 Task, 我们可以在协程里等待 Task 完成
 		var avatarTask = owner.GetMediumAvatarAsync();
-
 		// 轮询直到 Task 完成, 不阻塞主线程
 		while (!avatarTask.IsCompleted) {
 			yield return null;
 		}
-
 		// 空对象 退出协程
 		if (this == null) yield break;
-
 		var avatarResult = avatarTask.Result;
-
 		// 赋值头像
 		if (avatarResult.HasValue && hostAvatar != null) {
 			var texture = SteamManager.ConvertSteamIcon(avatarResult.Value);

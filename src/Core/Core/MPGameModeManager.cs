@@ -1,4 +1,5 @@
-﻿using System;
+﻿using HarmonyLib;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -13,6 +14,8 @@ using static CL_AssetManager;
 namespace WKMPMod.Core;
 
 public class MPGameModeManager {
+	private static ref int _presetSeedRef =>
+		ref AccessTools.StaticFieldRefAccess<int>(typeof(WorldLoader), "presetSeed");
 	public const string CHIMNEY_GAME_MODE = "Chimney";
 	public const string CAMPAIGN_GAME_MODE = "Campaign";
 
@@ -115,6 +118,7 @@ public class MPGameModeManager {
 	/// 通过GameModeData加载游戏模式, 包括游戏模式, 难度和种子
 	/// </summary>
 	public static void LoadGameMode(GameModeData data) {
+		MPMain.LogTest("LoadGameMode");
 		// 字典内没有数据时重初始化字典
 		if (gamemodeDict.Count == 0) Initialize();
 		// 保存当前数据
@@ -135,8 +139,7 @@ public class MPGameModeManager {
 			MPCore.NeedResetTrinkets = true;
 		}
 		// 一直设置种子, 相同种子而跳过设置种子会导致种子重随机
-		if (data.seed is int value) 
-			WorldLoader.SetPresetSeed(value.ToString());
+		if (data.seed is int value) _presetSeedRef = value;
 		// 设置为已经初始化地图
 		MPCore.SetStatus(MPStatus.INIT_MASK, MPStatus.Initialized);
 		// 手动重载地图
@@ -147,6 +150,7 @@ public class MPGameModeManager {
 	/// 重加载游戏模式
 	/// </summary>
 	public static void RestartGameMode() {
+		MPMain.LogTest("RestartGameMode");
 		if (CurrentData != null) {
 			LoadGameMode(CurrentData);
 			MPCore.Instance.StartCoroutine(ExecuteRestartCMD());
