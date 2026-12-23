@@ -27,8 +27,6 @@ public class Patch_Item_Object {
 
 	/// <summary>
 	/// 本地玩家拾取物品时调用 (由 Harmony 补丁 Patch_Item_Object_Pickup_ItemSync 在 Postfix 触发).
-	/// 场景物品: 同队广播移除
-	/// 丢弃物品
 	/// </summary>
 	public static void NotifyLocalPickup(Item_Object itemObject) {
 		ItemSyncBridge.OnLocalPickup(itemObject);
@@ -275,7 +273,7 @@ public class Patch_HandItem_GrapplingHook {
 	public static void BeforeDestroy(GameObject obj) {
 		// 判断是不是联机物品
 		if (!MPCore.CanSync || !obj.TryGetComponent<Item_Object>(out var itemObject)) return;
-		// 广播销毁
+		// 广播销毁 不需要再申请所有权 默认为所有者 使用OnLocalPickup
 		ItemSyncBridge.OnLocalPickup(itemObject);
 	}
 }

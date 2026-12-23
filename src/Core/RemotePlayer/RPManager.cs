@@ -386,6 +386,6 @@ public class RPManager : Singleton<RPManager> {
 		if (!Players.TryGetValue(playerId, out var container)) return string.Empty;
 		return container.team;
 	}
-	#endregion
 
+	#endregion
 }

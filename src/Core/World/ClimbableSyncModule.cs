@@ -864,10 +864,11 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		IDType ownerId = reader.GetIDType();
 		int instanceId = reader.GetInt();
 		var networkId = new NetworkObjectId(ownerId, instanceId);
-		// 先移除映射,再销毁远程副本,其 OnDestroy 会因 IsOwnedByMe == false 而跳过广播.
+		// 先移除映射,再销毁远程副本
 		NetworkedClimable identity = null;
-		if (_remoteHandhold.TryGetValue(networkId, out identity)) _remoteHandhold.Remove(networkId);
-		if (_localHandhold.TryGetValue(networkId, out identity)) _localHandhold.Remove(networkId);
+		if (_remoteHandhold.Remove(networkId, out var remote)) identity = remote;
+		else if (_localHandhold.Remove(networkId, out var local)) identity = local;
+		_globalPersistentTable.Remove(networkId);
 
 		ApplyingRemoteState = true;
 		try {
@@ -882,8 +883,6 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		} finally {
 			ApplyingRemoteState = false;
 		}
-
-		_globalPersistentTable.Remove(networkId);
 	}
 
 	/// <summary>

@@ -106,6 +106,11 @@ public static class Patch_Projectile {
 		ProjectileSyncModule.Instance?.OnCreateHitEffect(__instance, ref hit, effect);
 	}
 
+	/// <summary>
+	/// 手雷物体命中后放置到世界的调用
+	/// </summary>
+	/// <param name="instructions"></param>
+	/// <returns></returns>
 	[HarmonyPatch("ParentHitItem")]
 	[HarmonyTranspiler]
 	private static IEnumerable<CodeInstruction> Transpiler_ParentHitItem(IEnumerable<CodeInstruction> instructions) {

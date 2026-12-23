@@ -71,7 +71,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// <summary>
 	/// 是否开启了物品同步
 	/// </summary>
-	public bool IsEnabled { get; set; }
+	public bool IsEnabled { get; set; } = true;
 
 	public void OnResetMap() {
 		ResetState();
@@ -112,7 +112,8 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		_sceneItems.Clear();
 		// 重启后物品消失不同步
 		// 注释后 重启也会导致之前物品消失
-		//_sceneTombstones.Clear();
+		_sceneTombstones.Clear();
+		// TODO: 重启后向主机重新申请新_sceneTombstones
 	}
 
 	/// <summary>
@@ -141,7 +142,6 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		// 该场景物品在客机加载前就已经被别人拾取/销毁了
 		if (_sceneTombstones.Contains(networkHashId)) {
 			// 销毁对象并删除记录
-			MPMain.LogInfo($"[ItemSync] Suppressing deleted scene item on load: {networkHashId}");
 			itemObject.gameObject.SetActive(false);
 			Object.Destroy(itemObject);
 			_sceneItems.Remove(networkHashId);
@@ -164,8 +164,9 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		// 遗忘物品网络ID
 		_sceneItems.Remove(identity.networkId);
 		BroadcastSceneRemove(identity);
-		// 执行本地销毁与遗忘
-		ProcessSceneItemRemoval(identity.networkId);
+		// 自队伍场景同步
+		if (TeamRuleManager.GetRule(MPCore.CurrentTeam, MPCore.CurrentTeam,RuleType.SyncSceneItem))
+			ProcessSceneItemRemoval(identity.networkId);
 		// 重置网络ID
 		identity.networkId = 0;
 	}
@@ -214,13 +215,11 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleSceneRemove"/>
 	/// </summary>
 	private void BroadcastSceneRemove(NetworkedItem identity) {
-		MPMain.LogTest("BroadcastSceneRemove");
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.SceneItemSync);
 		writer.Put((byte)SceneItemSyncAction.Remove);
 		writer.Put(identity.networkId);
 		// 仅广播给物品同步队伍的玩家 和 主机必须的一份
 		var playerIds = RPManager.Instance.GetPlayersMatchingRule(RuleType.SyncSceneItem, true);
-		MPMain.LogTest(string.Join(", ", playerIds));
 		foreach (var targetId in playerIds)
 			if (targetId != MPSteamworks.Instance.HostSteamId)
 				MPSteamworks.Instance.SendToPeer(targetId, writer, SendType.Reliable);
@@ -485,14 +484,18 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	};
 
 	private static readonly HashSet<string> _blacklistedItemTags = new(StringComparer.OrdinalIgnoreCase) {
-		"artifact", // 神器
-		"disk",     // 磁盘
-		"trinket",	// 饰品
-		"notsync",	// 不同步
+		"artifact",		// 神器
+		"disk",			// 磁盘
+		"trinket",		// 饰品
+		"firearm",		// 枪
+		"notsync",		// 不同步
+		"cavitykey",	// 钥匙
+		"handwheel",	// 转盘
 	};
 
 	private static readonly HashSet<string> _blacklistedObjectTagger = new(StringComparer.OrdinalIgnoreCase) {
-		"ItemLocked"// 锁定物品
+		"ItemLocked",// 锁定物品
+		"Disk"		,// 磁盘
 	};
 
 	/// <summary>检查预制体名称是否在黑名单.</summary>
@@ -1411,7 +1414,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	#region[黑名单判定]
 
 	private static readonly HashSet<string> _blacklistedPrefabNames = new(StringComparer.OrdinalIgnoreCase) {
-
+		"Denizen_Roach_Woolly",	// 
 	};
 
 	private static readonly HashSet<string> _blacklistedItemTags = new(StringComparer.OrdinalIgnoreCase) {
@@ -1432,9 +1435,8 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	public static bool IsBlacklisted(Item item) {
 		if (item == null) return false;
 
-		if (item.itemTags != null)
-			foreach (var tag in item.itemTags)
-				if (_blacklistedItemTags.Contains(tag)) return true;
+		if (item.itemTags != null) foreach (var tag in item.itemTags)
+			if (_blacklistedItemTags.Contains(tag)) return true;
 
 		return false;
 	}
@@ -1451,15 +1453,12 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 
 	public static bool IsBlacklisted(GameObject go) {
 		if (go == null) return false;
-
 		// 检查对象名称
 		if (IsBlacklisted(go.name))
 			return true;
-
 		// 检查数据组件 Item_Object
 		if (go.TryGetComponent<Item_Object>(out var itemObj) && IsBlacklisted(itemObj.itemData))
 			return true;
-
 		// 检查标签组件 ObjectTagger
 		if (go.TryGetComponent<ObjectTagger>(out var tagger) && IsBlacklisted(tagger))
 			return true;

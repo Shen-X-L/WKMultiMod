@@ -11,7 +11,6 @@ namespace WKMPMod.Components;
 
 public class RemoteProp : CL_Prop, Clickable {
 	public RemotePlayer remoteEntity;
-	public IDType playerId;
 	// 使用 Harmony 的 FieldRef 高效读写基类 CL_Prop 中的私有变量 rigid 和 initialized
 	private static readonly AccessTools.FieldRef<CL_Prop, Rigidbody> PropRigidRef =
 		AccessTools.FieldRefAccess<CL_Prop, Rigidbody>("rigid");
@@ -36,15 +35,12 @@ public class RemoteProp : CL_Prop, Clickable {
 			// 保底方案: 如果顶层没有, 就往父级或自身找
 			rootRigidbody = GetComponentInParent<Rigidbody>() ?? GetComponent<Rigidbody>();
 		}
-
 		// 核心: 利用 FieldRef 强行将当前实例的物理和碰撞体塞进基类的私有变量中
 		PropRigidRef(this) = rootRigidbody;
 		PropCollidersRef(this) = new List<Collider>(GetComponentsInChildren<Collider>());
-
 		// 提前标记为已初始化, 双重保险
 		PropInitializedRef(this) = true;
 		canSave = false;    // 不保存远程实体
-
 		base.Start();
 	}
 

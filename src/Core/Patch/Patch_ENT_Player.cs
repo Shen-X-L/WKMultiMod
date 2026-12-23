@@ -45,17 +45,14 @@ public class Patch_ENT_Player {
 		if (handObj.grabTarget == null || !(handObj.grabTarget is RemoteProp remoteEntity))
 			return true;
 		if (handObj.interactState != InteractType.grab) return false;
-
 		// 控制相机转速
 		_camSpeedField(__instance) = Mathf.Clamp(1f - remoteEntity.GetRigidbody().mass * 0.25f, 0.1f, 1f);
-
 		// 松开条件检查
 		float distanceToAnchor = Vector3.Distance(__instance.transform.position,
 						handObj.grabTarget.transform.TransformPoint(handObj.grabTarget.anchorPoint));
-
 		// 投掷: 按下投掷键, 施加向前力后松开
 		if (InputManager.GetButton(handObj.throwButton).Down) {
-			EventBusGame.NotifyPlayerAddForce(remoteEntity.playerId, __instance.camTransform.forward * 0.5f);
+			EventBusGame.NotifyPlayerAddForce(remoteEntity.remoteEntity.playerId, __instance.camTransform.forward * 0.5f);
 			__instance.StopInteraction(hand);
 		}
 		// 松开: 释放抓取键 或 物体距离过远

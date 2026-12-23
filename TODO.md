@@ -1,5 +1,13 @@
 DEN_Teeth隐藏disableAI
 
+气笑了 场景同步需要改一下 部分直接生成道具的机器会因为相同的hash而无法生成物品
+检查SpawnTable被调用的环节来确定哪些是场景同步进行的生成 (额外检查居住区 手电筒,信号枪 巢穴 手枪,弩枪 核心 手枪,弩枪)
+
+手雷 爆炸特效未同步
+为什么无法piton钉玩家 玩家拖拽(blockTags与玩家拖拽冲突)和生物索敌冲突(hitMask无法索敌Creature,修改hitMask可以让玩家在生物上钉piton)
+修改hitMask添加生物层 + PitonRaycast 全替换为检测是否为生物层 是:额外判断是否为远程玩家 否: 执行原逻辑
+检查机器人的手榴弹可能的多次爆炸
+
 DEN_EngravedDoor(忽略)
 DEN_Teeth.Awake AIC_Teeth_Chase.KillPlayerAnimation
 ENV_BearTrap
