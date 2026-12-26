@@ -146,7 +146,6 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	private readonly List<NetworkedClimable> _sweepQueue = new();
 	private readonly List<NetworkedClimable> _batchBuffer = new();
 	private readonly List<NetworkObjectId> _localKeysCache = new();
-	private readonly List<NetworkObjectId> _pendingRemoveKeys = new();
 
 	private void ResetSweepState() {
 		_timer = 0f;
@@ -157,7 +156,6 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		_sweepQueue.Clear();
 		_batchBuffer.Clear();
 		_localKeysCache.Clear();
-		_pendingRemoveKeys.Clear();
 	}
 
 	#endregion
@@ -283,7 +281,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 					module.HandleRemove(reader);
 					break;
 				case PitonSyncAction.HammerIn:
-					module.HandlePitonHammerIn(reader);
+					module.HandleHammerIn(reader);
 					break;
 				case PitonSyncAction.Weaken:
 					module.HandleWeaken(reader);
@@ -331,17 +329,12 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	}
 
 	/// <summary>
-	/// NetworkedClimable.OnDestroy 的回调入口
-	/// 只有仍登记在本地对象表中的本地所有者对象才会广播, 远程副本销毁不会产生回声广播
+	/// 明确的非场景卸载导致销毁的调用
 	/// </summary>
 	public void OnNetworkedClimableDestroyed(NetworkedClimable identity) {
 		// OnDestroy 阶段避免使用 UnityEngine.Object 的重载 null 判断
-		if (ReferenceEquals(identity, null) || !identity.IsOwnedByMe) return;
-
+		if (ReferenceEquals(identity, null) || ApplyingRemoteState) return;
 		var networkId = identity.NetworkId;
-		if (!_localHandhold.TryGetValue(networkId, out var registered) ||
-			!ReferenceEquals(registered, identity)) return;
-
 		BroadcastRemove(networkId);
 	}
 
@@ -357,7 +350,6 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 			ResetSweepState();
 			return;
 		}
-
 		// 1. 空闲阶段: 累加定时器, 等待下一个同步周期到来
 		if (!_isScanning && !_isSweeping) {
 			_timer += deltaTime;
@@ -369,7 +361,6 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 				HoldWeaken();
 			}
 		}
-
 		// 2. 分帧扫描阶段: 每帧最多检查 _maxScanPerFrame 个攀爬物
 		if (_isScanning) StepScan();
 		// 3. 分帧发送阶段: 扫描完成后, 分帧将数据冲刷给客户端
@@ -399,16 +390,8 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 			scannedThisFrame++;
 
 			if (!_localHandhold.TryGetValue(networkId, out var identity) || identity == null) continue;
-			if (identity.gameObject == null || !identity.gameObject.activeInHierarchy)
-				_pendingRemoveKeys.Add(networkId);
-			else if (identity.HasMeaningfulChange)
+			if (identity.gameObject != null && identity.gameObject.activeInHierarchy && identity.HasMeaningfulChange)
 				_sweepQueue.Add(identity);
-		}
-
-		if (_pendingRemoveKeys.Count > 0) {
-			for (int i = 0; i < _pendingRemoveKeys.Count; i++)
-				if (_pendingRemoveKeys[i].InstanceId != 0) BroadcastRemove(_pendingRemoveKeys[i]);
-			_pendingRemoveKeys.Clear();
 		}
 
 		if (_scanIndex >= _localKeysCache.Count) {
@@ -422,7 +405,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	}
 
 	/// <summary>
-	/// 连续分帧打包 单帧最多打包并发送 _maxSyncPerFrame 个敌人
+	/// 连续分帧打包 单帧最多打包并发送 _maxSyncPerFrame 个攀爬物
 	/// </summary>
 	private void FlushNextBatch() {
 		_batchBuffer.Clear();
@@ -636,6 +619,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		// 先清理本地记录, 避免重复销毁回调或后续 Chunk 补发重新生成该对象
 		_localHandhold.Remove(networkId);
 		_globalPersistentTable.Remove(networkId);
+		_remoteHandhold.Remove(networkId);
 		// 地图切换, 断开连接或应用远程状态时只清理本地记录, 不发送网络包
 		if (!MPCore.CanSync || !IsEnabled || ApplyingRemoteState) return;
 
@@ -649,7 +633,6 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 
 	/// <summary>
 	/// 岩钉被拔出后: 非创建者发送拔出请求; 创建者生成掉落物并广播拔出
-	/// HOOK调用: <see cref="Patch_CL_Handhold_PitonSync"/>
 	/// 接收函数: <see cref="HandlePitonBreakRequest"/>
 	/// </summary>
 	public void SendBreakRequest(GameObject gameObject, CL_Handhold handhold) {
@@ -693,16 +676,14 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 
 	/// <summary>
 	/// 向创建者发送锤击/加固后的攀爬物状态
-	/// 接收函数: <see cref="HandlePitonHammerIn"/>
+	/// 接收函数: <see cref="HandleHammerIn"/>
 	/// </summary>
-	public void BroadcastHammerIn(CL_Handhold handhold, float amount) {
-		if (!TryGetNetworkIdentity(handhold, out var identity) || !identity.IsOwnedByOther) return;
-		// 更新全局记录
+	public void SendHammerIn(CL_Handhold handhold, float amount) {
+		if (!TryGetNetworkIdentity(handhold, out var identity) || identity == null || !identity.HasOwner) return;
+		// 无论归属谁, 本地锤击后都先刷新结构体快照与全局持久化表
 		identity.RememberState();
 		_globalPersistentTable[identity.NetworkId] = identity.data;
-
 		if (!MPCore.CanSync || ApplyingRemoteState || _localHandhold.ContainsKey(identity.NetworkId)) return;
-
 		var writer = GetWriter(MPSteamworks.UserSteamId, identity.OwnerId, PacketType.ClimbableSync);
 		writer.Put((byte)PitonSyncAction.HammerIn);
 		writer.Put(identity.NetworkId.OwnerId);
@@ -727,7 +708,11 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 接收函数: <see cref="HandleWeaken"/>
 	/// </summary>
 	public void SendWeaken(NetworkedClimable identity, float weakenTime) {
-		if (identity == null || identity.IsOwnedByMe) return;
+		if (identity == null) return;
+		// 刷新结构体快照与全局持久化表
+		identity.RememberState();
+		_globalPersistentTable[identity.NetworkId] = identity.data;
+		if (identity.IsOwnedByMe) return;
 		var writer = GetWriter(MPSteamworks.UserSteamId, identity.OwnerId, PacketType.ClimbableSync);
 		writer.Put((byte)PitonSyncAction.Weaken);
 		writer.Put(identity.NetworkId.OwnerId);
@@ -790,27 +775,32 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 		var networkId = new NetworkObjectId(ownerId, instanceId);
 
 		// 先移除映射,再销毁远程副本,其 OnDestroy 会因 IsOwnedByMe == false 而跳过广播.
-		if (_remoteHandhold.TryGetValue(networkId, out var identity)) {
-			_remoteHandhold.Remove(networkId);
+		NetworkedClimable? identity = null;
+		if (_remoteHandhold.Remove(networkId, out var remote)) identity = remote;
+		else if (_localHandhold.Remove(networkId, out var local)) identity = local;
 
+		_globalPersistentTable.Remove(networkId);
+
+		ApplyingRemoteState = true;
+		try {
 			if (identity != null && identity.gameObject != null) {
-				// 对象可能仍被玩家抓握, 销毁前先释放所有手部引用。
+				// 对象可能仍被玩家抓握, 销毁前先释放所有手部引用
 				if (identity.Handhold != null) {
 					var hands = _handsField(identity.Handhold);
 					while (hands?.Count > 0) hands[0].DropHand();
 				}
 				Object.Destroy(identity.gameObject);
 			}
+		} finally {
+			ApplyingRemoteState = false;
 		}
-
-		_globalPersistentTable.Remove(networkId);
 	}
 
 	/// <summary>
 	/// 应用锤入
-	/// 发送函数: <see cref="BroadcastHammerIn"/>
+	/// 发送函数: <see cref="SendHammerIn"/>
 	/// </summary>
-	public void HandlePitonHammerIn(DataReader reader) {
+	public void HandleHammerIn(DataReader reader) {
 		IDType ownerId = reader.Get<IDType>();
 		int instanceId = reader.Get<int>();
 		var networkId = new NetworkObjectId(ownerId, instanceId);

@@ -17,8 +17,9 @@ using WKMPMod.Util;
 namespace WKMPMod.UI;
 
 public class UI_LobbyListPane : MonoBehaviour {
-	// 模板对象路径
-	public const string TEMPLATE_PATH = "Canvas - Screens/Screens/Canvas - Screen - Play/Multi Play Menu/Lobby Pane/Tab Objects/Lobby Pane - Scroll View Tab - Template/Viewport/Content/Mode Selection Button - Challenge 01 - Advanced Course";
+	private static GameObject? s_cachedTemplate;
+	private static Transform? s_templateCacheRoot;
+
 	public GameObject? template;
 
 	// 大厅ID与对应UI_LobbyButton的字典,用于快速查找和更新UI
@@ -72,18 +73,15 @@ public class UI_LobbyListPane : MonoBehaviour {
 		// 获取最新的大厅列表
 		List<Lobby> lobbies = await MPSteamworks.Instance.RefreshLobbyListAsync();
 		HashSet<ulong> activeIds = lobbies.Select(lobby => lobby.Id.Value).ToHashSet();
-
 		// 移除已关闭的大厅对应的UI_LobbyButton
 		foreach (var id in LobbyDic.Keys.Where(id => !activeIds.Contains(id)).ToList()) {
 			Destroy(LobbyDic[id].gameObject); 
 			LobbyDic.Remove(id);
 		}
-
 		if (template == null) {
 			MPMain.LogError(Localization.GetLog("UI_LobbyListPane.LobbyButtonTemplateNull"));
 			return;
 		}
-
 		foreach (var lobby in lobbies) {
 			if (LobbyDic.TryGetValue(lobby.Id.Value, out var existingButton)) {
 				// 已存在的大厅: 强制触发一次刷新,以获取最新的房主,大厅名
@@ -98,21 +96,6 @@ public class UI_LobbyListPane : MonoBehaviour {
 				}
 			}
 		}
-
-		//StartCoroutine(CreateLobby());
-
-		// 添加新的大厅对应的UI_LobbyButton
-		//IEnumerator CreateLobby() {
-		//	foreach (var lobby in lobbies.Where(l => !LobbyDic.ContainsKey(l.Id))) {
-		//		var newButton = CreateLobbyButton(lobby);
-		//		if (newButton != null) {
-		//			LobbyDic[lobby.Id] = newButton;
-		//			lobby.Refresh();
-		//		}
-		//	}
-		//	yield break;
-		//}
-
 	}
 
 	/// <summary>
@@ -158,11 +141,9 @@ public class UI_LobbyListPane : MonoBehaviour {
 	public void SetAllButtonsInteractable(bool interactable) {
 		this.interactable = interactable;
 
-		foreach (var buttonObject in LobbyDic.Values) {
-			if (buttonObject != null) {
+		foreach (var buttonObject in LobbyDic.Values)
+			if (buttonObject != null)
 				buttonObject.GetComponent<Button>()?.interactable = interactable;
-			}
-		}
 		// 以后给刷新按钮添加交互控制 
 		// refreshButton.interactable = interactable;
 	}
@@ -172,84 +153,111 @@ public class UI_LobbyListPane : MonoBehaviour {
 	/// </summary>
 	private void OnSteamLobbyDataUpdate(Lobby lobby) {
 		// 利用 Dictionary 快速定位对应的按钮
-		if (LobbyDic.TryGetValue(lobby.Id.Value, out var button)) {
-			if (button != null) {
-				button.OnLobbyDataUpdated(lobby);
-			}
-		}
+		if (LobbyDic.TryGetValue(lobby.Id.Value, out var button) && button != null) 
+			button.OnLobbyDataUpdated(lobby);
 	}
 
-	#region[初始化克隆对象]
+	#region[模板对象]
+
+	private static Transform EnsureTemplateCacheRoot() {
+		if (s_templateCacheRoot != null) return s_templateCacheRoot;
+		var go = new GameObject("WKMP_LobbyTemplateCache");
+		go.SetActive(false);
+		DontDestroyOnLoad(go);
+		s_templateCacheRoot = go.transform;
+		return s_templateCacheRoot;
+	}
+
+	private static Transform? FindChallengeButtonTemplate() {
+		const string tabObjectsPath = "Canvas - Screens/Screens/Canvas - Screen - Play/Play Menu/Play Pane/Tab Objects";
+		var tabObjectsGo = GameObject.Find(tabObjectsPath);
+		if (tabObjectsGo == null) return null;
+		Transform tabObjects = tabObjectsGo.transform;
+		if (tabObjects.childCount <= 2) return null;
+		Transform scrollViewTemplate = tabObjects.GetChild(2);
+		if (scrollViewTemplate == null) return null;
+		Transform? challenge = scrollViewTemplate.Find("Viewport/Content/challenge");
+		if (challenge == null || challenge.childCount == 0) return null;
+		return challenge.GetChild(0);
+	}
+
 	/// <summary>
-	/// 修改原对象模板,添加UI_LobbyButton组件,并移除原有的UI_Gamemode_Button等组件
+	/// 安全查找并缓存大厅按钮模板 若已缓存且有效则直接复用
 	/// </summary>
 	public void SetupTemplate() {
 		if (template != null && template.GetComponent<UI_LobbyJoinButton>() != null) {
+			s_cachedTemplate = template;
 			return;
 		}
-
-		template = GameObject.Find(TEMPLATE_PATH)?.gameObject;
-		if (template == null) 
-			throw new Exception("Template not found at path: " + TEMPLATE_PATH);
-
+		if (s_cachedTemplate != null && s_cachedTemplate.GetComponent<UI_LobbyJoinButton>() != null) {
+			template = s_cachedTemplate;
+			return;
+		}
+		// 搜寻模板目标
+		Transform? modeButton = FindChallengeButtonTemplate();
+		if (modeButton == null) {
+			throw new Exception("Template source not found or Tab Objects not ready");
+		}
+		// 创建模板
+		GameObject builtTemplate = Instantiate(modeButton.gameObject, EnsureTemplateCacheRoot());
+		builtTemplate.name = "LobbyButton_Template";
+		builtTemplate.SetActive(false);
 		// 添加UI_LobbyButton组件
-		var lobbyButton = template.AddComponent<UI_LobbyJoinButton>();
-
-		if (!template.TryGetComponent<UI_Gamemode_Button>(out var gamemodeButton))
+		var lobbyButton = builtTemplate.GetComponent<UI_LobbyJoinButton>() ?? builtTemplate.AddComponent<UI_LobbyJoinButton>();
+		if (!builtTemplate.TryGetComponent<UI_Gamemode_Button>(out var gamemodeButton))
 			throw new Exception("UI_Gamemode_Button component missing on template");
-
-		if (!template.TryGetComponent<UI_CapsuleButton>(out var capsuleButton))
+		if (!builtTemplate.TryGetComponent<UI_CapsuleButton>(out var capsuleButton))
 			throw new Exception("UI_CapsuleButton component missing on template");
-
 		// 获取原UI_Gamemode_Button组件的相关字段(如果存在),以便复用其功能
 		lobbyButton.runInProgressDisplay = gamemodeButton.runInProgressDisplay;
 		lobbyButton.unlockText = gamemodeButton.unlockText
-			?? template.transform.Find("Lock Image/Unlock Requirement")?.gameObject.GetComponent<TMP_Text>();
+			?? builtTemplate.transform.Find("Lock Image/Unlock Requirement")?.GetComponent<TMP_Text>();
 		if (lobbyButton.unlockText == null) throw new Exception("Unlock text component missing");
-
 		// 获取原UI_CapsuleButton组件的相关字段(如果存在),以便复用其功能
-		lobbyButton.button = template.GetComponent<Selectable>();
-		lobbyButton.group = template.GetComponent<CanvasGroup>();
+		lobbyButton.button = builtTemplate.GetComponent<Selectable>();
+		lobbyButton.group = builtTemplate.GetComponent<CanvasGroup>();
 		lobbyButton.unlockIcon = capsuleButton.unlockIcon
-			?? template.transform.Find("Lock Image")?.gameObject.GetComponent<UnityEngine.UI.Image>();
+			?? builtTemplate.transform.Find("Lock Image")?.GetComponent<UnityEngine.UI.Image>();
 		if (lobbyButton.unlockIcon == null) throw new Exception("Lock Image component missing");
-		
-
 		lobbyButton.showDelayAnimation = capsuleButton.showDelayAnimation;
 		// 赋值新的UI_LobbyButton特有的字段
 		lobbyButton.lobbyName = gamemodeButton.title
-			?? template.transform.Find("Mode Name")?.gameObject.GetComponent<TMP_Text>();
+			?? builtTemplate.transform.Find("Mode Name")?.GetComponent<TMP_Text>();
 		if (lobbyButton.lobbyName == null) throw new Exception("Mode Name component missing");
-		lobbyButton.hostAvatar = template.transform.Find("Roach Counter")?.GetComponent<UnityEngine.UI.Image>();
-		if (lobbyButton.hostAvatar == null) 
+
+		lobbyButton.hostAvatar = builtTemplate.transform.Find("Roach Counter")?.GetComponent<UnityEngine.UI.Image>();
+		if (lobbyButton.hostAvatar == null)
 			MPMain.LogError(Localization.GetLog("UI_LobbyJoinButton.RoachCounterNotFound"));
-		
-		lobbyButton.hostName = template.transform.Find("Roach Counter/Roaches")?.GetComponent<TMP_Text>();
-		if (lobbyButton.hostName == null) 
+
+		lobbyButton.hostName = builtTemplate.transform.Find("Roach Counter/Roaches")?.GetComponent<TMP_Text>();
+		if (lobbyButton.hostName == null)
 			MPMain.LogError(Localization.GetLog("UI_LobbyJoinButton.RoachCounterRoachesNotFound"));
-		lobbyButton.btnComp = template.GetComponent<Button>() ?? template.AddComponent<Button>();
-		lobbyButton.lobbyImage = GetComponent<UnityEngine.UI.Image>();
+
+		lobbyButton.btnComp = builtTemplate.GetComponent<Button>() ?? builtTemplate.AddComponent<Button>();
+		lobbyButton.lobbyImage = builtTemplate.GetComponent<UnityEngine.UI.Image>();
 		if (lobbyButton.lobbyImage == null)
 			MPMain.LogError(Localization.GetLog("UI_LobbyJoinButton.RoachCounterNotFound"));
-
 		// 初始化一些基础状态
 		lobbyButton.btnComp.onClick.RemoveAllListeners();
-		template.transform.Find("Roach Counter")?.gameObject.SetActive(true);
+		var roachCounter = builtTemplate.transform.Find("Roach Counter")?.gameObject;
+		if (roachCounter != null) roachCounter.SetActive(true);
 		if (lobbyButton.hostAvatar != null) lobbyButton.hostAvatar.enabled = false;
 		if (lobbyButton.hostName != null) lobbyButton.hostName.text = "Fetching...";
-
-		// 预设不需要根据大厅变化的文字
-		if (lobbyButton.unlockText != null) {
+		if (lobbyButton.unlockText != null)
 			lobbyButton.unlockText.text = "Unknown reason: unable to connect.";
-		}
-
 		// 移除不需要的子物体(如果存在),避免显示错误信息
-		Destroy(template.transform.Find("Medal")?.gameObject);
-		Destroy(template.transform.Find("High Score Tracker")?.gameObject);
+		var medal = builtTemplate.transform.Find("Medal")?.gameObject;
+		if (medal != null) Destroy(medal);
+		var tracker = builtTemplate.transform.Find("High Score Tracker")?.gameObject;
+		if (tracker != null) Destroy(tracker);
 		// 移除原有的UI_Gamemode_Button和UI_CapsuleButton组件
 		DestroyImmediate(gamemodeButton);
 		DestroyImmediate(capsuleButton);
+
+		s_cachedTemplate = builtTemplate;
+		template = builtTemplate;
 	}
+
 	#endregion
 }
 

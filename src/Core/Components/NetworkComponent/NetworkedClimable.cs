@@ -82,8 +82,6 @@ public class NetworkedClimable : MonoBehaviour, INetworkedObject {
 	}
 
 	private void OnDestroy() {
-		// 必须在注销 Handhold 映射前通知同步模块, 确保还能读取网络身份并判断所有权。
-		ClimbableSyncModule.Instance?.OnNetworkedClimableDestroyed(this);
 		ClimbableSyncModule.UnregisterLookup(Handhold);
 	}
 
@@ -103,7 +101,7 @@ public class NetworkedClimable : MonoBehaviour, INetworkedObject {
 	}
 
 	/// <summary>
-	/// 检查敌人状态是否有足够明显的变化需要同步
+	/// 检查攀爬物状态是否有足够明显的变化需要同步
 	/// </summary>
 	public bool HasMeaningfulChange {
 		get {
@@ -111,7 +109,7 @@ public class NetworkedClimable : MonoBehaviour, INetworkedObject {
 			if ((transform.position - data.position).sqrMagnitude > POSITION_EPSILON_SQR) return true;
 			// 旋转变化
 			if (Quaternion.Angle(transform.rotation, data.rotation) > ROTATION_EPSILON) return true;
-			// 生命值变化
+			// 加固情况变化
 			if (Handhold != null) {
 				if (Mathf.Abs(data.secureAmount - Handhold.secureAmount) > SECURE_AMOUNT_EPSILON) return true;
 				if (data.secure != Handhold.secure) return true;

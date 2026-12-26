@@ -275,7 +275,7 @@ public class Patch_HandItem_GrapplingHook {
 	public static void BeforeDestroy(GameObject obj) {
 		// 判断是不是联机物品
 		if (!MPCore.CanSync || !obj.TryGetComponent<Item_Object>(out var itemObject)) return;
-		// 广播销毁
+		// 广播销毁 不需要再申请所有权 默认为所有者 使用OnLocalPickup
 		ItemSyncBridge.OnLocalPickup(itemObject);
 	}
 }

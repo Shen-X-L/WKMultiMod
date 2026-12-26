@@ -1,3 +1,26 @@
+pcmd添加是否房主检查
+添加踢人指令
+
+气笑了 场景同步需要改一下 部分直接生成道具的机器会因为相同的hash而无法生成物品
+检查SpawnTable被调用的环节来确定哪些是场景同步进行的生成 (额外检查居住区 手电筒,信号枪 巢穴 手枪,弩枪 核心 手枪,弩枪)
+UT_SpawnEntityByID 生成点 激活时进行生成判定 生成Item_Object子对象
+UT_TriggerSpawner 蟑螂生成点
+UT_SpawnChance 挂载在Item_Object上 关卡未激活时存在, 激活时进行关闭判定
+UT_SPT_Spawner是什么?
+部分 Piton Bean Rebar完全没有生成相关组件
+在调用 HandholdManager.LoadHandholds 之前创建的对象被视为预制体的一部分。生成器仅在该呼叫后被触发
+
+对于现代处理器来说，字节不对齐不是问题。
+真正的瓶颈在于网络本身以及玩家之间的延迟。
+通过网络传输数据比解析消息花费的时间要长得多。
+我的方法大大减少了同步所需的带宽。数据对齐带来的速度提升只有在高强度计算时才会显现，而在这个模组中几乎不存在这种计算。
+
+手雷 爆炸特效未同步
+检查机器人的手榴弹可能的多次爆炸
+
+为什么无法piton钉玩家 玩家拖拽(blockTags与玩家拖拽冲突)和生物索敌冲突(hitMask无法索敌Creature,修改hitMask可以让玩家在生物上钉piton)
+修改hitMask添加生物层 + PitonRaycast 全替换为检测是否为生物层 是:额外判断是否为远程玩家 否: 执行原逻辑
+
 DEN_Teeth进入处决有问题 仅控制镜头+手部 身体不变
 
 DEN_VentThing

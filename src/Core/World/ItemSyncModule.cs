@@ -71,7 +71,7 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	/// <summary>
 	/// 是否开启了物品同步
 	/// </summary>
-	public bool IsEnabled { get; set; }
+	public bool IsEnabled { get; set; } = true;
 
 	public void OnResetMap() {
 		ResetState();
@@ -111,8 +111,8 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	public void ResetState() {
 		// 如果是场景切换 删除场景缓存物品记录
 		_sceneItems.Clear();
-		// TODO: 目前重启也会导致之前物品消失 
-		// 注释后 重启后物品消失不同步
+		// 重启后物品消失不同步
+		// 注释后 重启也会导致之前物品消失
 		_sceneTombstones.Clear();
 	}
 
@@ -169,6 +169,9 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 		// 遗忘物品网络ID
 		_sceneItems.Remove(instanceId);
 		BroadcastSceneRemove(instanceId);
+		// 自队伍场景同步
+		if (TeamRuleManager.GetRule(MPCore.CurrentTeam, MPCore.CurrentTeam, RuleType.SyncSceneItem))
+			ProcessSceneItemRemoval(instanceId);
 		// 重置网络ID
 		identity.SetupIdentity(default, ItemType.SceneItem);
 	}
@@ -487,14 +490,18 @@ public class SceneItemModule : Singleton<SceneItemModule>, ISyncModule {
 	};
 
 	private static readonly HashSet<string> _blacklistedItemTags = new(StringComparer.OrdinalIgnoreCase) {
-		"artifact", // 神器
-		"disk",     // 磁盘
-		"trinket",	// 饰品
-		"notsync",	// 不同步
+		"artifact",		// 神器
+		"disk",			// 磁盘
+		"trinket",		// 饰品
+		"firearm",		// 枪
+		"notsync",		// 不同步
+		"cavitykey",	// 钥匙
+		"handwheel",	// 转盘
 	};
 
 	private static readonly HashSet<string> _blacklistedObjectTagger = new(StringComparer.OrdinalIgnoreCase) {
-		"ItemLocked"// 锁定物品
+		"ItemLocked",// 锁定物品
+		"Disk"      ,// 磁盘
 	};
 
 	/// <summary>检查预制体名称是否在黑名单.</summary>
@@ -1387,7 +1394,7 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	#region[黑名单判定]
 
 	private static readonly HashSet<string> _blacklistedPrefabNames = new(StringComparer.OrdinalIgnoreCase) {
-
+		"Denizen_Roach_Woolly",
 	};
 
 	private static readonly HashSet<string> _blacklistedItemTags = new(StringComparer.OrdinalIgnoreCase) {
@@ -1409,9 +1416,8 @@ public class DroppedItemModule : Singleton<DroppedItemModule>, ISyncModule {
 	/// </summary>
 	public static bool IsBlacklisted(Item item) {
 		if (item == null) return false;
-		if (item.itemTags != null)
-			foreach (var tag in item.itemTags)
-				if (_blacklistedItemTags.Contains(tag)) return true;
+		if (item.itemTags != null) foreach (var tag in item.itemTags)
+			if (_blacklistedItemTags.Contains(tag)) return true;
 		return false;
 	}
 

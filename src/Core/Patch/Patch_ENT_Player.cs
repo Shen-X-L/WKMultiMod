@@ -45,24 +45,19 @@ public class Patch_ENT_Player {
 		if (handObj.grabTarget == null || !(handObj.grabTarget is RemoteProp remoteEntity))
 			return true;
 		if (handObj.interactState != InteractType.grab) return false;
-
 		// 控制相机转速
 		_camSpeedField(__instance) = Mathf.Clamp(1f - remoteEntity.GetRigidbody().mass * 0.25f, 0.1f, 1f);
-
 		// 松开条件检查
 		float distanceToAnchor = Vector3.Distance(__instance.transform.position,
 						handObj.grabTarget.transform.TransformPoint(handObj.grabTarget.anchorPoint));
-
 		// 投掷: 按下投掷键, 施加向前力后松开
 		if (InputManager.GetButton(handObj.throwButton).Down) {
-			EventBusGame.NotifyPlayerAddForce(remoteEntity.playerId, __instance.camTransform.forward * 0.5f);
+			EventBusGame.NotifyPlayerAddForce(remoteEntity.remoteEntity.playerId, __instance.camTransform.forward * 0.5f);
 			__instance.StopInteraction(hand);
 		}
 		// 松开: 释放抓取键 或 物体距离过远
-		else if (InputManager.GetButton(handObj.fireButton).Up || distanceToAnchor > __instance.interactDistance * 2f) {
+		else if (InputManager.GetButton(handObj.fireButton).Up || distanceToAnchor > __instance.interactDistance * 2f) 
 			InternalDropLogic(hand, __instance);
-		}
-
 		return false;
 	}
 
@@ -71,9 +66,7 @@ public class Patch_ENT_Player {
 	[HarmonyPrefix]
 	public static bool DropGrabbedProp_Prefix(int hand, ENT_Player __instance) {
 		var handObj = __instance.hands[hand];
-		if (handObj.grabTarget == null || !(handObj.grabTarget is Components.RemotePlayer))
-			return true;
-
+		if (handObj.grabTarget == null || !(handObj.grabTarget is RemoteProp)) return true;
 		InternalDropLogic(hand, __instance);
 		return false;
 	}
@@ -85,7 +78,6 @@ public class Patch_ENT_Player {
 		__instance.hands[hand].grabTarget = null;
 		__instance.hands[hand].currentInteract = null;
 		__instance.hands[hand].holdTarget = null;
-
 		// 使用访问器重置私有字段
 		_camLockedField(__instance) = false;
 		_camSpeedField(__instance) = 1f;

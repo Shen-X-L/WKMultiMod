@@ -1,4 +1,5 @@
-﻿using System;
+﻿using HarmonyLib;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
@@ -13,6 +14,7 @@ using static CL_AssetManager;
 namespace WKMPMod.Core;
 
 public class MPGameModeManager {
+	private static ref int _presetSeedRef => ref AccessTools.StaticFieldRefAccess<int>(typeof(WorldLoader), "presetSeed");
 	public const string CHIMNEY_GAME_MODE = "Chimney";
 	public const string CAMPAIGN_GAME_MODE = "Campaign";
 
@@ -37,11 +39,13 @@ public class MPGameModeManager {
 			var settings = data.activeSettings;
 			int count = settings?.Count ?? 0;
 			writer.Put(count);
-			for (int i = 0; i < count; i++) {
-				var item = settings[i];
-				writer.Put(item?.id ?? "");
-				writer.Write<List<string>>(item?.data ?? new List<string>());
-				writer.Put(item?.state ?? false);
+			if (settings != null){
+				for (int i = 0; i < count; i++) {
+					var item = settings[i];
+					writer.Put(item?.id ?? "");
+					writer.Write<List<string>>(item?.data ?? new List<string>());
+					writer.Put(item?.state ?? false);
+				}
 			}
 			writer.Put(data.needBindSync);
 			writer.Put(data.seed);
@@ -144,8 +148,7 @@ public class MPGameModeManager {
 			MPCore.NeedResetTrinkets = true;
 		}
 		// 一直设置种子, 相同种子而跳过设置种子会导致种子重随机
-		if (data.seed is int value) 
-			WorldLoader.SetPresetSeed(value.ToString());
+		if (data.seed is int value) _presetSeedRef = value;
 		// 设置为已经初始化地图
 		MPCore.SetStatus(MPStatus.INIT_MASK, MPStatus.Initialized);
 		// 手动重载地图

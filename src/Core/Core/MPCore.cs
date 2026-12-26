@@ -1671,11 +1671,9 @@ public class MPCore : MonoSingleton<MPCore> {
 			return;
 		}
 
-		string payload = CommandConsole.instance?.CancelCommandExecution()?.Trim();
-		if (string.IsNullOrEmpty(payload)) {
-			return;
-		}
-
+		string payload = CommandConsole.instance?.CancelCommandExecution()?.Trim() ?? "";
+		if (string.IsNullOrEmpty(payload)) return;
+		
 		List<string> registeredKeys = new List<string>();
 
 		// 遍历所有触发时机
