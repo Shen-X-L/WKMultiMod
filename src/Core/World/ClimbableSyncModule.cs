@@ -9,6 +9,7 @@ using WKMPMod.Components;
 using WKMPMod.Core;
 using WKMPMod.Data;
 using WKMPMod.NetWork;
+using WKMPMod.Patch;
 using WKMPMod.Util;
 using static WKMPMod.Data.MPWriterPool;
 using Object = UnityEngine.Object;
@@ -346,11 +347,12 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// 由 WorldSyncManager 每帧调用
 	/// </summary>
 	public void SyncUpdate(float deltaTime) {
-		if (!MPCore.CanSync || !IsEnabled) {
+		if (!IsEnabled) {
 			ResetSweepState();
 			return;
 		}
-		// 1. 空闲阶段: 累加定时器, 等待下一个同步周期到来
+		bool canSync = MPCore.CanSync;
+		// 空闲阶段: 累加定时器, 等待下一个同步周期到来
 		if (!_isScanning && !_isSweeping) {
 			_timer += deltaTime;
 			if (_timer >= PeriodicUpdateInterval) {
@@ -361,10 +363,16 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 				HoldWeaken();
 			}
 		}
-		// 2. 分帧扫描阶段: 每帧最多检查 _maxScanPerFrame 个攀爬物
-		if (_isScanning) StepScan();
-		// 3. 分帧发送阶段: 扫描完成后, 分帧将数据冲刷给客户端
-		if (_isSweeping) FlushNextBatch();
+		// 分帧扫描阶段: 每帧最多检查 _maxScanPerFrame 个攀爬物
+		if (_isScanning) StepScan(canSync);
+		// 发送阶段: 仅联机执行
+		if (canSync && _isSweeping) FlushNextBatch();
+		else if (!canSync && _isSweeping) {
+			// 单机不需要保留待发送队列
+			_isSweeping = false;
+			_sweepIndex = 0;
+			_sweepQueue.Clear();
+		}
 	}
 
 	/// <summary>
@@ -382,7 +390,7 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 	/// <summary>
 	/// 开启新一轮同步, 扫描并收集所有需要同步的攀爬物
 	/// </summary>
-	private void StepScan() {
+	private void StepScan(bool canSync) {
 		int scannedThisFrame = 0;
 		while (_scanIndex < _localKeysCache.Count && scannedThisFrame < _maxScanPerFrame) {
 			NetworkObjectId networkId = _localKeysCache[_scanIndex];
@@ -390,8 +398,13 @@ public class ClimbableSyncModule : Singleton<ClimbableSyncModule>, ISyncModule {
 			scannedThisFrame++;
 
 			if (!_localHandhold.TryGetValue(networkId, out var identity) || identity == null) continue;
-			if (identity.gameObject != null && identity.gameObject.activeInHierarchy && identity.HasMeaningfulChange)
-				_sweepQueue.Add(identity);
+			if (identity.gameObject == null ||!identity.gameObject.activeInHierarchy) continue;
+			if (!identity.HasMeaningfulChange )continue;
+			// 单机和联机都更新状态基准及全局记录
+			identity.RememberState();
+			_globalPersistentTable[networkId] = identity.data;
+			// 只有联机才需要进入发送队列
+			if (canSync) _sweepQueue.Add(identity);
 		}
 
 		if (_scanIndex >= _localKeysCache.Count) {

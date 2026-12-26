@@ -21,6 +21,7 @@ using WKMPMod.Team;
 using WKMPMod.UI;
 using WKMPMod.Util;
 using WKMPMod.World;
+using static CL_GameTracker.Session;
 using static WKMPMod.Core.MPGameModeManager;
 using static WKMPMod.Data.MPWriterPool;
 using static WKMPMod.UI.UI_Manager;
@@ -646,6 +647,28 @@ public class MPCore : MonoSingleton<MPCore> {
 					autocomplete.FromArrayWithDesc(_MPSteamworks.Members.Select(friend => (
 						id: friend.Id.ToString(), name: friend.Name)).ToList());
 			});
+
+		// 踢出并拉黑玩家
+		CommandConsole.BuildCommand("kick", Kick)
+			.NotCheat().Description(Get("CommandHelp.Kick"))
+			.AutocompleteCustom(autocomplete => {
+				NotHostAutocomplete(autocomplete);
+				if (autocomplete.activeArg == 0 && MPSteamworks.IsHost)
+					autocomplete.FromArrayWithDesc(_MPSteamworks.Members
+						.Where(friend => friend.Id.Value != MPSteamworks.UserSteamId)
+						.Select(friend => (id: friend.Id.ToString(), name: friend.Name)).ToList());
+			});
+
+		// 解除黑名单
+		CommandConsole.BuildCommand("unban", Unban)
+			.NotCheat().Description(Get("CommandHelp.Unban"))
+			.AutocompleteCustom(autocomplete => {
+				NotHostAutocomplete(autocomplete);
+				if (autocomplete.activeArg == 0 && MPSteamworks.IsHost) {
+					var banned = _MPSteamworks.GetLobbyBlacklist();
+					autocomplete.FromArray(banned.Select(id => id.ToString()).ToArray());
+				}
+			});
 	}
 
 	/// <summary>
@@ -1009,9 +1032,7 @@ public class MPCore : MonoSingleton<MPCore> {
 		try {
 			// 进行异步查询
 			var LobbyList = await _MPSteamworks.RefreshLobbyListAsync();
-
 			var searchResults = LobbyList.Where(lobby => lobby.GetData(MPKeys.LOBBY_NAME) == input).ToList();
-
 			if (searchResults != null && searchResults.Count == 1) {
 				// 找到唯一名称大厅
 				targetLobby = searchResults[0];
@@ -1125,6 +1146,68 @@ public class MPCore : MonoSingleton<MPCore> {
 	public void Leave(string[] args) {
 		ResetStateVariables();
 		MPMain.LogInfo(GetLog("MPCore.DisconnectedAndCleaned"));
+	}
+
+	/// <summary>
+	/// 踢出并拉黑指定玩家 (仅限房主)
+	/// </summary>
+	public void Kick(string[] args) {
+		if (!EnsureHostPrivileges()) return;
+		if (args.Length < 1) {
+			CommandConsole.LogError(GetLog("CommandConsole.AutoCommandInsufficientParams"));
+			return;
+		}
+
+		if (ulong.TryParse(args[0], out ulong playerId)) {
+			var ids = DictionaryExtensions.FindByKeySuffix(_MPSteamworks.MemberIDs, playerId);
+			if (ids.Count == 0) {
+				CommandConsole.LogError(GetLog("CommandConsole.TargetIdNotFound"));
+				return;
+			}
+			if (ids.Count > 1) {
+				string idStr = string.Join("\n", ids);
+				CommandConsole.LogError(GetLog("CommandConsole.MultipleMatchingIds", idStr));
+				return;
+			}
+			IDType targetId = ids[0];
+			if (targetId == MPSteamworks.UserSteamId) {
+				CommandConsole.LogError(GetLog("CommandConsole.CannotKickSelf"));
+				return;
+			}
+			if (_MPSteamworks.SetLobbyBlacklist(targetId, true)) 
+				CommandConsole.Log(GetLog("CommandConsole.KickSuccess", targetId));
+			else CommandConsole.LogError(GetLog("CommandConsole.KickFailed", targetId));
+		}
+	}
+
+	/// <summary>
+	/// 解除玩家黑名单
+	/// </summary>
+	public void Unban(string[] args) {
+		if (!EnsureHostPrivileges()) return;
+		if (args.Length < 1) {
+			CommandConsole.LogError(GetLog("CommandConsole.AutoCommandInsufficientParams"));
+			return;
+		}
+
+		if (ulong.TryParse(args[0], out ulong suffixOrId)) {
+			var bannedSet = _MPSteamworks.GetLobbyBlacklist();
+			var ids = DictionaryExtensions.FindByKeySuffix(bannedSet, suffixOrId);
+			if (ids.Count == 0) {
+				CommandConsole.LogError(GetLog("CommandConsole.TargetIdNotFound"));
+				return;
+			}
+			if (ids.Count > 1) {
+				string idStr = string.Join("\n", ids);
+				CommandConsole.LogError(GetLog("CommandConsole.MultipleMatchingIds", idStr));
+				return;
+			}
+
+			IDType targetId = ids[0];
+			if (_MPSteamworks.SetLobbyBlacklist(targetId, false)) 
+				CommandConsole.Log(GetLog("CommandConsole.UnbanSuccess", targetId));
+			 else CommandConsole.LogError(GetLog("CommandConsole.UnbanFailed", targetId));
+		}
 	}
 
 	/// <summary>
@@ -1530,32 +1613,24 @@ public class MPCore : MonoSingleton<MPCore> {
 			CommandConsole.LogError(GetLog("CommandConsole.RemoteCommandInsufficientParams"));
 			return;
 		}
-
 		// 严格约束: 命令必须在分号之后分号后的所有内容由原版 CancelCommandExecution 截获
-		string payload = CommandConsole.instance?.CancelCommandExecution()?.Trim();
-		if (string.IsNullOrEmpty(payload)) {
-			return;
-		}
+		string? payload = CommandConsole.instance?.CancelCommandExecution()?.Trim();
+		if (string.IsNullOrEmpty(payload)) return;
 
 		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.RemoteCommand);
 		writer.Put(payload);
 
 		bool sentToAll = false;
 		HashSet<ulong> targetIds = new HashSet<ulong>(); // 使用 HashSet 防止玩家输入重复 ID 发送多次
-
 		// 遍历分号前的所有参数作为目标
 		foreach (var arg in args) {
 			string targetStr = arg.ToLower();
 			if (targetStr == "all") {
 				sentToAll = true;
 				break; // 如果有 all, 直接中断目标解析, 按全员处理
-			} else if (ulong.TryParse(targetStr, out ulong targetId)) {
-				targetIds.Add(targetId);
-			} else {
-				CommandConsole.LogError(GetLog("CommandConsole.RemoteCommandInvalidTarget"));
-			}
+			} else if (ulong.TryParse(targetStr, out ulong targetId)) targetIds.Add(targetId);
+			else CommandConsole.LogError(GetLog("CommandConsole.RemoteCommandInvalidTarget"));
 		}
-
 		// 执行分发
 		if (sentToAll) {
 			MPSteamworks.Instance.Broadcast(writer);
@@ -1604,36 +1679,26 @@ public class MPCore : MonoSingleton<MPCore> {
 			return;
 		}
 
-		string payload = CommandConsole.instance?.CancelCommandExecution()?.Trim();
-		if (string.IsNullOrEmpty(payload)) {
-			return;
-		}
+		string? payload = CommandConsole.instance?.CancelCommandExecution()?.Trim();
+		if (string.IsNullOrEmpty(payload)) return;
 
-		var writer = MPWriterPool.GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.RemoteCommand);
+		var writer = GetWriter(MPSteamworks.UserSteamId, MPProtocol.BroadcastId, PacketType.RemoteCommand);
 		writer.Put(payload);
 
 		HashSet<ulong> sentPlayers = new HashSet<ulong>();
 		List<string> validTeams = new List<string>();
 		bool localNeedsExec = false;
-
 		// 遍历所有目标队伍
 		foreach (var arg in args) {
 			string targetStr = arg.ToLower();
 			if (TeamRuleManager.activeTeams.TryGetValue(targetStr, out var team)) {
 				validTeams.Add(team);
 				if (CurrentTeam == team) localNeedsExec = true;
-
 				// 给队伍里的每个玩家发包 (利用 HashSet 自动去重, 防止某玩家在多个逻辑队伍里被重复发包)
-				foreach (var playerId in _RPManager.GetPlayersInTeam(targetStr)) {
-					if (sentPlayers.Add(playerId)) {
-						MPSteamworks.Instance.SendToPeer(playerId, writer);
-					}
-				}
-			} else {
-				CommandConsole.LogError(GetLog("CommandConsole.TeamRemoteCommandInvalidTarget"));
-			}
+				foreach (var playerId in _RPManager.GetPlayersInTeam(targetStr)) 
+					if (sentPlayers.Add(playerId)) MPSteamworks.Instance.SendToPeer(playerId, writer);
+			} else CommandConsole.LogError(GetLog("CommandConsole.TeamRemoteCommandInvalidTarget"));
 		}
-
 		if (localNeedsExec) Patch_CommandConsole.ExecuteCommandForcefully(payload);
 		if (validTeams.Count > 0) CommandConsole.Log(GetLog("CommandConsole.TeamRemoteCommandSent", string.Join(", ", validTeams), payload));
 	}
@@ -1671,21 +1736,17 @@ public class MPCore : MonoSingleton<MPCore> {
 			return;
 		}
 
-		string payload = CommandConsole.instance?.CancelCommandExecution()?.Trim() ?? "";
+		string? payload = CommandConsole.instance?.CancelCommandExecution()?.Trim();
 		if (string.IsNullOrEmpty(payload)) return;
-		
 		List<string> registeredKeys = new List<string>();
-
 		// 遍历所有触发时机
 		foreach (var arg in args) {
 			string trigger = arg.ToLower();
 			string triggerKey = "";
 
-			if (trigger == "join") {
-				triggerKey = MPKeys.JOIN_COMMAND;
-			} else if (trigger == "restart") {
-				triggerKey = MPKeys.RESTART_COMMAND;
-			} else if (trigger.StartsWith("jointeam_")) {
+			if (trigger == "join") triggerKey = MPKeys.JOIN_COMMAND;
+			else if (trigger == "restart") triggerKey = MPKeys.RESTART_COMMAND;
+			else if (trigger.StartsWith("jointeam_")) {
 				// 取出前缀后的具体队伍名
 				string teamName = trigger.Substring("jointeam_".Length);
 				triggerKey = MPKeys.JOIN_TEAM_COMMAND + "_" + teamName;
@@ -1698,9 +1759,7 @@ public class MPCore : MonoSingleton<MPCore> {
 			registeredKeys.Add(triggerKey);
 		}
 
-		if (registeredKeys.Count > 0) {
-			CommandConsole.Log(GetLog("CommandConsole.AutoCommandRegisterSuccess", string.Join(", ", registeredKeys), payload));
-		}
+		if (registeredKeys.Count > 0) CommandConsole.Log(GetLog("CommandConsole.AutoCommandRegisterSuccess", string.Join(", ", registeredKeys), payload));
 	}
 
 	/// <summary>
@@ -1718,9 +1777,8 @@ public class MPCore : MonoSingleton<MPCore> {
 			("join", "player join lobby"),
 			("restart", "player restart game")
 		};
-		foreach (var team in TeamRuleManager.activeTeams) {
+		foreach (var team in TeamRuleManager.activeTeams) 
 			targets.Add(("jointeam_" + team, $"player join {team} team"));
-		}
 		autocomplete.FromArrayWithDesc(targets);
 
 		// 2. 实时输入验证
@@ -1916,15 +1974,11 @@ public class MPCore : MonoSingleton<MPCore> {
 	/// 调用者: <see cref="MPSteamworks.RefreshLobbyData"/><br/>
 	/// </summary>
 	private void HandleLobbyDataChanged(Dictionary<string, string> changedData) {
-
 		MPMain.LogInfo(GetLog("MPCore.LobbyDataChanged", string.Join(", ", changedData.Select(kvp => $"{kvp.Key}={kvp.Value}"))));
-
 		if (changedData == null) return;
-
 		// 游戏模式切换
 		if (changedData.TryGetValue(MPKeys.GAMEMODE_JSON, out var gameModeValue))
 			StartCoroutine(InitGamemodeRoutine());
-
 		// 处理是否允许作弊的特殊键, 直接影响游戏机制
 		if (changedData.TryGetValue(MPKeys.ALLOW_CHEATS, out var cheatsValue)) {
 			IsAllowCheats = bool.TryParse(cheatsValue, out var parsed) && parsed;
@@ -1935,7 +1989,6 @@ public class MPCore : MonoSingleton<MPCore> {
 				ENT_Player.GetPlayer()?.SetGodMode(false);
 			}
 		}
-
 		// 处理活跃队伍列表的特殊键, 直接影响规则设置界面和规则应用逻辑
 		if (changedData.TryGetValue(MPKeys.ACTIVE_TEAMS, out var activeTeamsValue)) {
 			var teams = activeTeamsValue.Split(',').Select(s => s.Trim()).Where(s => !string.IsNullOrEmpty(s));
@@ -1943,7 +1996,6 @@ public class MPCore : MonoSingleton<MPCore> {
 			// 队伍消失 切换为默认队伍
 			if (!TeamRuleManager.activeTeams.Contains(CurrentTeam)) JoinTeam([MPKeys.DEFAULT_TEAM]);
 		}
-
 		// 规则相关的键以 "Rule_" 开头,例如 "Rule_{TeamA}_{TeamB}"为两个队伍之间的规则的键
 		// 值为 "pvp:1,grab:0,hang:1" 等
 		var ruleChange = false;
@@ -1955,14 +2007,11 @@ public class MPCore : MonoSingleton<MPCore> {
 				if (teamNames[1] == CurrentTeam || teamNames[1] == MPKeys.DEFAULT_TEAM) ruleChange = true;
 			}
 		}
-
 		// 如果规则对当前玩家有影响, 则更新当前玩家的实际规则
 		if (ruleChange) TeamRuleManager.UpdateActiveRules(CurrentTeam);
-
 		// 伤害规则
 		if (changedData.TryGetValue(MPKeys.DAMAGE_CONFIG, out var damageValue))
 			damageRules = JsonConvert.DeserializeObject<DamageRules>(damageValue) ?? new DamageRules();
-
 		// 生物同步切换
 		// (原先误把 MonoBehaviour.enabled 赋给开关, 客机的生物同步状态与主机设置无关)
 		if (changedData.TryGetValue(MPKeys.ENEMY_SYNC, out var enemySyncValue)

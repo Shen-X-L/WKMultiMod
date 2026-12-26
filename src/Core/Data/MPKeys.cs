@@ -37,6 +37,7 @@ public static partial class MPKeys {
 	public const string JOIN_COMMAND = "join command";			// 加入房间执行的命令
 	public const string RESTART_COMMAND = "restart command";    // 重开房间执行的命令
 	public const string JOIN_TEAM_COMMAND = "join team command";// 加入队伍执行的命令
+	public const string LOBBY_BLACKLIST = "lobby blacklist";	// 黑名单
 
 	// 玩家个人数据键
 	public const string ALL_KEYS_INDEX = "all keys";

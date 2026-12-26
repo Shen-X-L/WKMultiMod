@@ -299,6 +299,7 @@ public class MPPacketHandlers {
 	/// </summary>
 	[MPPacketHandler(PacketType.RemoteCommand)]
 	private static void HandleRemoteCommand(IDType senderId, DataReader reader) {
+		if (senderId != MPSteamworks.Instance.HostSteamId) return;
 		string command = reader.GetString() ?? "";
 		CommandConsole.Log(Localization.GetLog("CommandConsole.PlayerIssuedCommand", new Friend(senderId).Name, command));
 		Patch_CommandConsole.ExecuteCommandForcefully(command);

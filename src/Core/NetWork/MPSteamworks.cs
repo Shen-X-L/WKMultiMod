@@ -8,6 +8,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Unity.Entities.UniversalDelegates;
 using UnityEngine;
@@ -81,6 +82,9 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		get { return _currentLobby.Id.IsValid; }
 	}
 
+	// 黑名单
+	private HashSet<IDType> _lobbyBlacklist = new();
+
 	#endregion
 
 	#region[	玩家信息]
@@ -92,9 +96,9 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	public IDType HostSteamId { get; private set; }
 
 	// 检查是否是大厅所有者
-	public static bool IsHost => Instance._currentLobby.Id.IsValid && Instance._currentLobby.Owner.Id == UserSteamId;	
+	public static bool IsHost => Instance._currentLobby.Id.IsValid && Instance._currentLobby.Owner.Id == UserSteamId;
 	public static bool IsClient => Instance._currentLobby.Id.IsValid && Instance._currentLobby.Owner.Id != UserSteamId;
-	
+
 	#endregion
 
 	#region[	steamConnection]
@@ -217,9 +221,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 
 		// 初始化中继网络(必须调用)
 		SteamNetworkingUtils.InitRelayNetworkAccess();
-
-		// 以后来点富状态控制
-		DebugTest();
 	}
 
 	void Update() {
@@ -228,14 +229,14 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		// 读取数据
 		_socketManager?.Receive(32);
 		// 读取数据
-		foreach (var kvp in _outgoingConnections) 
+		foreach (var kvp in _outgoingConnections)
 			kvp.Value.Receive(32);
 		// 处理消息队列
 		ProcessMessageQueue();
 		// 刷新检查
 		if (_autoRefreshTimer.TryTick()) _ = RefreshLobbyListAsync();
 		// 在大厅 && 扫描启动协程为空 && 到达间隔
-		if (IsInLobby && _scanCoroutines == null) 
+		if (IsInLobby && _scanCoroutines == null)
 			_scanCoroutines = StartCoroutine(ScanLoop());
 	}
 
@@ -278,7 +279,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			StopCoroutine(_scanCoroutines);
 			_scanCoroutines = null;
 		}
-
 		// 关闭连接协程
 		foreach (var coroutine in _connectionCoroutines.Values) {
 			if (coroutine != null) {
@@ -286,28 +286,22 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			}
 		}
 		_connectionCoroutines.Clear();
-
 		// 断开所有出站连接
 		foreach (var connectionManager in _outgoingConnections.Values) {
 			connectionManager?.Close();
 		}
 		_outgoingConnections.Clear();
-
 		// 关闭监听Socket
 		_socketManager?.Close();
 		_socketManager = null;
-
 		// 清理所有连接记录
 		_allConnections.Clear();
-
 		// 状态重置
 		HasConnections = false;
 		HostSteamId = 0;
 		LobbyData = null;
-
 		// 清空本地缓存
 		_knownKeysCache.Clear();
-
 		// 离开大厅(如果有)
 		if (_currentLobby.Id.IsValid) {
 			try {
@@ -315,7 +309,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			} catch { }
 			_currentLobby = default;
 		}
-
 		// 清空消息队列
 		while (_messageQueue.TryDequeue(out _)) { }
 
@@ -475,23 +468,19 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// </summary>
 	public void OnPlayerDisconnected(SteamId steamId) {
 		if (_allConnections.ContainsKey(steamId)) {
-
+			// 删除残留连接
 			_allConnections.Remove(steamId);
 			_outgoingConnections.Remove(steamId);
 			StopConnectionCoroutine(steamId);
-
 			// 重连检测
-			if (IsInLobby && IsMemberInLobby(steamId) && !_connectionCoroutines.ContainsKey(steamId))
+			if (IsInLobby && IsMemberInLobby(steamId) && !IsBlacklisted(steamId) 
+				&& !_connectionCoroutines.ContainsKey(steamId))
 				_connectionCoroutines[steamId] = StartCoroutine(ConnectionController(steamId, CONN_CLEANUP_RECONNECT));
-
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.PlayerDisconnectedCleaned", steamId.ToString()));
-
 			// 检查是否还有剩余连接
 			HasConnections = _allConnections.Count > 0;
-
 			// 没有重连成功 触发业务层销毁玩家
-			if (!_allConnections.ContainsKey(steamId))
-				EventBusNet.NotifyPlayerDisconnected(steamId);
+			if (!_allConnections.ContainsKey(steamId)) EventBusNet.NotifyPlayerDisconnected(steamId);
 		}
 	}
 
@@ -527,12 +516,15 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// 连接到指定玩家(纯网络连接,不处理业务逻辑)
 	/// </summary>
 	public void ConnectToPlayer(SteamId steamId) {
+		if (IsBlacklisted(steamId.Value)) {
+			StopConnectionCoroutine(steamId);
+			return;
+		}
 		try {
 			if (_outgoingConnections.ContainsKey(steamId)) {
 				MPMain.LogWarning(Localization.GetLog("MPSteamworks.AlreadyConnected", steamId.ToString()));
 				return;
 			}
-
 			var connectionManager = SteamNetworkingSockets.ConnectRelay<SteamConnectionManager>(steamId, 1);
 			connectionManager.Interface = connectionManager;
 			connectionManager.Instance = this;
@@ -546,32 +538,31 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// 连接到指定玩家 - 异步版本
 	/// </summary>
 	public async Task<bool> ConnectToPlayerAsync(SteamId steamId) {
+		if (IsBlacklisted(steamId.Value)) {
+			StopConnectionCoroutine(steamId);
+			return false;
+		}
 		SteamConnectionManager connectionManager = null;
 		float timeout = 5f;
 		float startTime = Time.unscaledTime;
-
 		// 初始检查
 		if (_outgoingConnections.ContainsKey(steamId) || _allConnections.ContainsKey(steamId)) {
 			MPMain.LogWarning(Localization.GetLog("MPSteamworks.AlreadyConnected", steamId.ToString()));
 			return true;
 		}
-
-		// 1. 同步建立连接
+		// 同步建立连接
 		try {
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.ConnectingToPlayer", steamId.ToString()));
-
 			// 建立连接
 			connectionManager = SteamNetworkingSockets.ConnectRelay<SteamConnectionManager>(steamId, 1);
 			connectionManager.Instance = this;
 			_outgoingConnections[steamId] = connectionManager;
 			_allConnections[steamId] = connectionManager.Connection;
-
 		} catch (Exception ex) {
 			MPMain.LogError(Localization.GetLog("MPSteamworks.ConnectToPlayerException", ex.Message));
 			return false;
 		}
-
-		// 2. 异步等待连接建立
+		// 异步等待连接建立
 		if (connectionManager != null) {
 			while (connectionManager.ConnectionInfo.State != ConnectionState.Connected) {
 				if (Time.unscaledTime - startTime > timeout) {
@@ -583,10 +574,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 				// 替换 yield return null
 				await Task.Yield();
 			}
-		} else {
-			return false;
-		}
-
+		} else return false;
 		MPMain.LogInfo(Localization.GetLog("MPSteamworks.ConnectSuccess", steamId.ToString()));
 		return true;
 	}
@@ -648,7 +636,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			RoomEnter result = await lobby.Join();
 			MPMain.LogDebug("MPSW JoinRoom: Join Lobby End");
 			// 检查 RoomEnter 结果
-			if (result != RoomEnter.Success) 
+			if (result != RoomEnter.Success)
 				throw new Exception($"Failed to join Steam lobby: {result.ToString()}");
 			_currentLobby = lobby;
 			string roomName = LobbyName ?? Localization.GetLog("MPSteamworks.NullLobbyName");
@@ -679,12 +667,12 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		_isMembersCacheDirty = true;
 		_currentLobby = lobby;
 		HostSteamId = lobby.Owner.Id;
+		_lobbyBlacklist = GetLobbyBlacklist();
 		MPMain.LogInfo(Localization.GetLog("MPSteamworks.EnteredLobby", lobby.Id.ToString()));
 		// 新玩家 对 除自己外所有玩家进行ID排序
 		var members = Members
-			.Where(friend => friend.Id != UserSteamId && friend.Id != 0)
+			.Where(friend => friend.Id != UserSteamId && friend.Id != 0 && !IsBlacklisted(friend.Id.Value))
 			.OrderBy(friend => friend.Id.Value).ToList();
-
 		// 8人分组 每组进行连接协程创建
 		for (int i = 0; i < members.Count; ++i) {
 			var friend = members[i];
@@ -694,7 +682,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			if (!_allConnections.ContainsKey(friend.Id) && !_connectionCoroutines.ContainsKey(friend.Id))
 				_connectionCoroutines[friend.Id] = StartCoroutine(ConnectionController(friend.Id, waitTime));
 		}
-
 		// 发布事件到总线
 		EventBusNet.NotifyLobbyEntered(lobby);
 	}
@@ -708,7 +695,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 			_currentLobby = lobby;
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.PlayerJoinedRoom", friend.Name));
 			// 排除自己
-			if (friend.Id != UserSteamId) {
+			if (friend.Id != UserSteamId && !IsBlacklisted(friend.Id.Value)) {
 				if (!_allConnections.ContainsKey(friend.Id) && !_connectionCoroutines.ContainsKey(friend.Id)) {
 					// 当前玩家 检查去除 新玩家 后 当前玩家 的ID位置
 					var playerIndex = Members
@@ -829,12 +816,9 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		// 检查所有权是否发生了变更
 		if (HostSteamId != 0 && HostSteamId != currentOwnerId) {
 			MPMain.LogInfo(Localization.GetLog("MPSteamworks.HostChanged", HostSteamId.ToString(), currentOwnerId.ToString()));
-
 			// 触发主机变更总线
 			EventBusNet.NotifyLobbyHostChanged(new Friend(HostSteamId), HostSteamId == UserSteamId);
-
 			HostSteamId = currentOwnerId;
-
 			// 如果当前玩家是新主机 更改大厅所有者数据
 			if (currentOwnerId == UserSteamId) {
 				_currentLobby.SetData(MPKeys.OWNER_NAME, UserSteamId.ToString());
@@ -848,7 +832,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		MPMain.LogInfo(Localization.GetLog("MPSteamworks.LobbyDataChanged"));
 		var tempData = lobby.Data.ToDictionary(k => k.Key, v => v.Value);
 		var delta = new Dictionary<string, string>();
-
+		LobbyData ??= new Dictionary<string, string>();
 		foreach (var kv in tempData) {
 			// 如果旧数据里没有这个 Key, 或者 Value 变了
 			if (!LobbyData.TryGetValue(kv.Key, out string oldVal) || oldVal != kv.Value) {
@@ -857,9 +841,11 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		}
 		LobbyData = tempData;
 
-		if (delta.Count > 0) {
-			EventBusNet.NotifyLobbyDataChanged(delta);
-		}
+		if (delta.Count > 0) EventBusNet.NotifyLobbyDataChanged(delta);
+		// 更新黑名单并执行连接层处理
+		_lobbyBlacklist = GetLobbyBlacklist();
+		foreach (var connectionId in _allConnections.Keys) if (_lobbyBlacklist.Contains(connectionId.Value)) 
+			ForceDisconnectPeer(connectionId);
 	}
 
 	#endregion
@@ -884,6 +870,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 				if (_connectionCoroutines.Count >= MAX_PEER_CONNECTIONS) break;
 				if (member.Id == UserSteamId) continue; // 跳过自己
 				if (member.Id == 0) continue; // 跳过无效ID
+				if (IsBlacklisted(member.Id.Value)) continue; // 跳过黑名单玩家
 
 				// 没有连接 && 没有正在进行的连接协程 -> 发起连接
 				if (!_allConnections.ContainsKey(member.Id) && !_connectionCoroutines.ContainsKey(member.Id)) {
@@ -899,8 +886,8 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// </summary>
 	public IEnumerator ConnectionController(SteamId targetId, float waitTime) {
 		yield return new WaitForSecondsRealtime(waitTime);
-		// 目标不在大厅或自己不在大厅 时退出连接流程
-		if (!IsInLobby || !IsMemberInLobby(targetId)) {
+		// 目标不在大厅、自己不在大厅或目标在黑名单 时退出连接流程
+		if (!IsInLobby || !IsMemberInLobby(targetId) || IsBlacklisted(targetId.Value)) {
 			_connectionCoroutines.Remove(targetId);
 			yield break;
 		}
@@ -982,6 +969,7 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		yield break;
 	}
 
+	/
 	// 清理连接并重连玩家
 	private void ExecuteConnection(SteamId targetId) {
 		// 先物理清理, 防止 Already connected 错误
@@ -1000,7 +988,13 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 
 	// 有玩家正在接入
 	void ISocketManager.OnConnecting(Connection connection, ConnectionInfo info) {
-		MPMain.LogInfo(Localization.GetLog("MPSteamworks.PlayerConnecting", info.Identity.SteamId.ToString()));
+		var steamId = info.Identity.SteamId;
+		if (IsBlacklisted(steamId.Value)) {
+			MPMain.LogWarning($"[MPSteamworks] Rejected blacklisted incoming connection: {steamId}");
+			try { connection.Close(); } catch { }
+			return;
+		}
+		MPMain.LogInfo(Localization.GetLog("MPSteamworks.PlayerConnecting", steamId.ToString()));
 		connection.Accept();
 	}
 
@@ -1121,13 +1115,11 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// 设置个人数据, 并同步更新索引 Key
 	/// </summary>
 	public void SetMemberData(string key, string value) {
-		if (!_currentLobby.Id.IsValid) return;
-		if (key == MPKeys.ALL_KEYS_INDEX) return; // 禁止手动修改索引 Key
-
+		// 不在可行大厅 || 禁止手动修改索引 Key
+		if (!_currentLobby.Id.IsValid || key == MPKeys.ALL_KEYS_INDEX) return;
 		try {
 			// 设置实际数据
 			_currentLobby.SetMemberData(key, value);
-
 			// 检查并更新索引
 			if (_knownKeysCache.Add(key)) {
 				string newKeys = string.Join(",", _knownKeysCache);
@@ -1143,18 +1135,13 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// </summary>
 	public void SetMemberData(Dictionary<string, string> memberData) {
 		if (!_currentLobby.Id.IsValid || memberData == null) return;
-
 		bool indexChanged = false;
-
 		foreach (var kvp in memberData) {
 			if (kvp.Key == MPKeys.ALL_KEYS_INDEX) continue;
-
 			_currentLobby.SetMemberData(kvp.Key, kvp.Value);
-
 			// 只要有新 Key 成功加入 Cache, 标记变更
 			if (_knownKeysCache.Add(kvp.Key)) indexChanged = true;
 		}
-
 		if (indexChanged) {
 			string newKeys = string.Join(",", _knownKeysCache);
 			_currentLobby.SetMemberData(MPKeys.ALL_KEYS_INDEX, newKeys);
@@ -1167,7 +1154,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 	/// <param name="steamId">目标玩家 SteamId,留空或传入 0 则默认获取自身</param>
 	public Dictionary<string, string> GetAllMemberData(ulong steamId = 0) {
 		if (!_currentLobby.Id.IsValid) return new Dictionary<string, string>();
-
 		ulong targetId = (steamId == 0) ? UserSteamId : steamId;
 		return GetAllMemberData(new Friend(targetId));
 	}
@@ -1211,10 +1197,6 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		return null;
 	}
 
-	public void AllMemberData() {
-
-	}
-
 	/// <summary>
 	/// 刷新大厅数据,在加入大厅或创建大厅后调用
 	/// LobbyDataChanged总线订阅者: <see cref="MPCore.HandleLobbyDataChanged"/>
@@ -1239,6 +1221,33 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 		if (Instance.MemberIDs == null || !Instance.MemberIDs.Contains(playerId)) return false;
 		return true;
 	}
+
+	/// <summary>
+	/// 添加或移除大厅黑名单。
+	/// 仅 Lobby Owner 可以操作。
+	/// </summary>
+	/// <param name="playerId">目标玩家 SteamID</param>
+	/// <param name="isBlacklisted">true 添加黑名单，false 移除黑名单</param>
+	/// <returns>是否成功提交修改</returns>
+	public bool SetLobbyBlacklist(IDType playerId, bool isBlacklisted) {
+		if (!IsInLobby || !IsHost || playerId == 0) return false;
+
+		_lobbyBlacklist = GetLobbyBlacklist();
+		bool changed = isBlacklisted ? _lobbyBlacklist.Add(playerId) : _lobbyBlacklist.Remove(playerId);
+		if (!changed) return true;
+
+		string serialized = string.Join(",", _lobbyBlacklist);
+		try {
+			if (!_currentLobby.SetData(MPKeys.LOBBY_BLACKLIST, serialized)) return false;
+			// 本机立即应用，不等待 LobbyDataChanged
+			if (isBlacklisted) ForceDisconnectPeer(playerId);
+			return true;
+		} catch (Exception ex) {
+			MPMain.LogError($"SetLobbyBlacklist failed: {ex.Message}");
+			return false;
+		}
+	}
+
 	#endregion
 
 	#region[大厅检索]
@@ -1310,10 +1319,49 @@ public class MPSteamworks : MonoSingleton<MPSteamworks>, ISocketManager {
 
 	#endregion
 
-	#region[富状态控制]
+	#region[黑名单控制]
 
-	public void DebugTest() {
+	public HashSet<ulong> GetLobbyBlacklist() {
+		var raw = _currentLobby.GetData(MPKeys.LOBBY_BLACKLIST);
+		var set = new HashSet<ulong>();
+		if (string.IsNullOrWhiteSpace(raw)) return set;
+
+		var parts = raw.Split(',');
+		foreach (var part in parts) if (ulong.TryParse(part.Trim(), out ulong id) && id != 0) 
+			set.Add(id);
+
+		return set;
 	}
+
+	/// <summary>
+	/// 强制断开指定玩家的 Socket 连接且不触发自动重连
+	/// </summary>
+	public void ForceDisconnectPeer(SteamId steamId) {
+		if (!IsInLobby || steamId == 0) return;
+		if (steamId == UserSteamId) {
+			MPMain.LogWarning("You are blacklisted from this lobby.");
+			DisconnectAll();
+			return;
+		}
+
+		StopConnectionCoroutine(steamId);
+
+		if (_outgoingConnections.TryGetValue(steamId, out var connMgr)) {
+			try { connMgr?.Close(); } catch { }
+			_outgoingConnections.Remove(steamId);
+		}
+
+		if (_allConnections.TryGetValue(steamId, out var conn)) {
+			try { conn.Close(); } catch { }
+			_allConnections.Remove(steamId);
+		}
+
+		HasConnections = _allConnections.Count > 0;
+		EventBusNet.NotifyPlayerDisconnected(steamId);
+	}
+
+	public bool IsBlacklisted(IDType playerId) => 
+		_lobbyBlacklist != null && _lobbyBlacklist.Contains(playerId);
 
 	#endregion
 }
